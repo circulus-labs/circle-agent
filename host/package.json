@@ -1,0 +1,26 @@
+{
+  "name": "@circle/agent-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs dsh's SDK JSON-RPC runtime as a child process and exposes it to the Circle gateway over an authenticated WebSocket.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "./dist/bridge.js",
+  "types": "./dist/bridge.d.ts",
+  "bin": {
+    "circle-agent-host": "./dist/bin.js",
+    "circle-probe": "./dist/probe.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test --test-timeout=30000 --test-force-exit \"test/*.test.js\""
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "typescript": "^7.0.2"
+  }
+}

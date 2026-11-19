@@ -1,0 +1,29 @@
+{
+  "name": "@circle/dsh-bundle",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Circle's dsh profile bundle: the patch layer over dsh-base + dsh-sdk-app that turns dsh into Circle's personal agent, plus Circle's own dsh plugin.",
+  "type": "module",
+  "main": "./lib/index.js",
+  "keywords": [
+    "dsh-plugin"
+  ],
+  "license": "UNLICENSED",
+  "files": [
+    "cordis.patch.yml",
+    "lib/",
+    "README.md"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "true",
+    "test": "true"
+  }
+}

@@ -1,0 +1,37 @@
+# Local stand-in for one user's container, for agent-host development and the probe.
+# In production agent-host dials out to the gateway (CIRCLE_GATEWAY_URL) and publishes no port;
+# the self-hosted stack (agent + gateway) lives in circle-gateway/compose.yaml.
+name: circle-agent
+
+services:
+  agent:
+    build:
+      context: .
+      additional_contexts:
+        circle-plugins: ../circle-plugins   # Circle's dsh plugins (sibling checkout)
+    image: circle-agent:dev
+    container_name: circle-agent
+    restart: unless-stopped
+    init: false              # tini is already the entrypoint
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      CIRCLE_AGENT_TOKEN: ${CIRCLE_AGENT_TOKEN:?set CIRCLE_AGENT_TOKEN in .env}
+      # Set to dial out instead, e.g. to `pnpm probe --serve`: ws://host.docker.internal:8081/v1/agent
+      CIRCLE_GATEWAY_URL: ${CIRCLE_GATEWAY_URL:-}
+    ports:
+      # Host loopback only: plain WebSocket for the probe on this machine (listen mode).
+      - "127.0.0.1:${HOST_PORT:-8787}:8787"
+    volumes:
+      - circle-data:/data            # dsh sessions and storages, agent home
+      - circle-workspace:/workspace  # the agent's working folder
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 2g
+
+volumes:
+  circle-data:
+  circle-workspace:

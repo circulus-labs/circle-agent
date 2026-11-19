@@ -1,0 +1,36 @@
+# Pinned so the data volume (dsh-docker_dsh-data) is found wherever this folder lives.
+# Without it compose names the project after the folder and starts on an empty volume.
+name: dsh-docker
+
+services:
+  dsh:
+    build: .
+    image: dsh-bot:0.2.2-rc.1
+    container_name: dsh-bot
+    restart: unless-stopped
+    init: false            # tini is already the entrypoint
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-Asia/Singapore}
+      DSH_PORT: "8800"
+      # Default permission preset for new Sessions and Bots: no sandbox, no approval
+      # prompts. The container is the boundary. Set to workspace-write in .env to get
+      # dsh's normal sandbox and approval cards back.
+      DSH_PERMISSION_MODE: ${DSH_PERMISSION_MODE:-danger-full-access}
+      # Which DS Bot browser plugin to switch on at first start: refs, script or task.
+      # Empty leaves the Bots without browser tools.
+      DS_BOT_BROWSER_PLUGIN: ${DS_BOT_BROWSER_PLUGIN-refs}
+    shm_size: 1gb          # Chromium crashes on Docker's default 64 MB /dev/shm
+    ports:
+      # Host loopback only. The port itself is unprotected plain HTTP; do not publish it wider.
+      - "127.0.0.1:${HOST_PORT:-8800}:8800"
+      # The Bots' browser screen (noVNC). No password by default: host loopback only.
+      - "127.0.0.1:${VNC_HOST_PORT:-6080}:6080"
+    volumes:
+      - dsh-data:/data/dsh        # profiles, sessions, credentials, the Bot team and memory
+      - ./workspace:/workspace    # files you want to share with the agent
+
+volumes:
+  dsh-data:
