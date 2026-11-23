@@ -26,7 +26,7 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 | 模式 | 怎么开 | 用在哪 |
 |---|---|---|
 | **外连**（正式部署） | 设置 `CIRCLE_GATEWAY_URL`，例如 `ws://gateway:8081/v1/agent` | agent-host 带着 agent 凭证主动连网关，断线后带抖动重连；容器不开放入站端口。见 [circle-docs/deployment.md](../circle-docs/deployment.md) |
-| **监听**（调试） | 不设置 `CIRCLE_GATEWAY_URL`（或 `CIRCLE_AGENT_LISTEN=1`） | `ws://<容器>:8787/v1/dsh`，给 `probe`、`circle-client/dev-desktop` 用 |
+| **监听**（调试） | 不设置 `CIRCLE_GATEWAY_URL`（或 `CIRCLE_AGENT_LISTEN=1`） | `ws://<容器>:8787/v1/dsh`，给 `probe` 用 |
 
 ```
 外连：agent-host ──► wss://<网关>/v1/agent      Authorization: Bearer <agent 凭证>
