@@ -38,8 +38,9 @@ dsh 的 SDK 模式是"一个客户端通过 stdio 驱动一个运行时"。agent
 - **崩溃重启**：dsh 退出后按 1s、2s、4s……（最长 30s）重启，并发 `circle/runtime.exited` / `circle/runtime.started`。重启后网关要重新 `initialize` 并 `session/resume`。
 - **按需重启**：网关发 `circle/runtime.restart` 请求时，先走下面的优雅关闭，再立即重启（不退避），`exited` 里带 `requested: true`。dsh 的 SDK 协议没有取消方法，这是打断一个回合的唯一办法。
 - **优雅关闭**：SIGTERM 时依次尝试协议 `shutdown`、关闭 stdin、SIGTERM、SIGKILL。
+- **存附件**：`circle/attachment.save { id, name, data }`（data 是 base64）把用户发的文件写到 `<工作目录>/attachments/<id>/<文件名>`，权限 0444，返回 `{ path }`。文件名去掉目录和控制字符；同一个附件再存一次（断线重发）直接返回同一个路径。先写 `.part` 再改名，不会留下半个文件。只碰磁盘，dsh 重启期间也能用。dsh 的 SDK 协议只能内联图片，其他文件靠这个交给 agent。
 
-错误码：`-32001` 运行时不可用，`-32002` 已用不同参数初始化，`-32600` / `-32700` 帧格式错误。
+错误码：`-32001` 运行时不可用，`-32002` 已用不同参数初始化，`-32003` 附件没存成，`-32602` 参数不对，`-32600` / `-32700` 帧格式错误。
 
 ## Circle bundle 改了什么
 

@@ -43,7 +43,7 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 4. 接收 `session.event`、`session.status`；回答 `user-question/ask` 和 `approval/request`
 
 方法列表见 [circle-docs/architecture.md](../circle-docs/architecture.md)，`host/src/probe.ts` 是一个完整的最小示例。
-agent-host 自己加的帧都以 `circle/` 开头：每次连上先发 `circle/agent.hello`；运行时重启时发 `circle/runtime.exited` / `started`；网关可以发 `circle/runtime.restart` 让 dsh 立即重启（dsh 没有取消方法，abort 靠它）。
+agent-host 自己加的帧都以 `circle/` 开头：每次连上先发 `circle/agent.hello`；运行时重启时发 `circle/runtime.exited` / `started`；网关可以发 `circle/runtime.restart` 让 dsh 立即重启（dsh 没有取消方法，abort 靠它）；用户发来的非图片附件，网关用 `circle/attachment.save` 让 agent-host 存进工作区的 `attachments/<id>/<文件名>`（只读），再把路径告诉模型（图片走 dsh 原生的内联图片，不经过这里）。
 
 ## 环境要求
 
@@ -67,9 +67,10 @@ pnpm test
 - `initialize` 只执行一次，之后返回缓存结果
 - 网关断线重连后，未回答的提问会重发，离线期间的通知会补发
 - 运行时崩溃后自动重启；`circle/runtime.restart` 立即重启
+- `circle/attachment.save` 把文件只读地存进工作区，重复保存返回同一路径，拒绝不合法的 id，文件名去掉目录
 - 外连：带凭证连网关并先发 `circle/agent.hello`，被断开后重连并补发；401 后继续重试；被顶替（4000）后等更久再连；关掉监听后 `/v1/dsh` 不可用而 `/healthz` 仍在；`stop()` 后不再重连
 
-全部显示 `✔` 即通过（连同模型命名的测试共 16 个）。
+全部显示 `✔` 即通过（连同模型命名的测试共 17 个）。
 
 ### 2. 容器 + 真实模型
 
