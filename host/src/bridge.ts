@@ -16,9 +16,13 @@
 // `session/resume` its session. The host announces both with `circle/runtime.*` notifications.
 // The gateway can ask for a restart with the `circle/runtime.restart` request: dsh has no
 // cancel method, and restarting the runtime is its documented way to abandon a turn.
+// `circle/attachment.save` puts a file the user sent into the workspace, read-only: dsh's SDK
+// protocol takes images inline but has no way to hand it other files.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
+import { chmod, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { WebSocket, WebSocketServer } from 'ws'
 
@@ -39,8 +43,10 @@ export const CloseCodes = {
 export const HostErrors = {
   runtimeUnavailable: -32001,
   alreadyInitialized: -32002,
+  saveFailed: -32003,
   parse: -32700,
   invalidRequest: -32600,
+  invalidParams: -32602,
 } as const
 
 export type RuntimeState = 'starting' | 'running' | 'exited' | 'stopped'
@@ -459,6 +465,8 @@ export class AgentHost {
       return
     }
 
+    // Needs only the disk, so it works while dsh restarts.
+    if (frame.method === 'circle/attachment.save') return void this.onAttachmentSave(ws, frame.id, frame.params)
     if (this.state !== 'running') {
       return this.replyError(ws, frame.id, HostErrors.runtimeUnavailable, `runtime is ${this.state}`)
     }
@@ -500,6 +508,36 @@ export class AgentHost {
     this.send(ws, { jsonrpc: '2.0', id, result: {} })
   }
 
+  /**
+   * `{ id, name, data }` (data in base64) -> `{ path }`: writes the file to
+   * `<cwd>/attachments/<id>/<name>`, read-only. Saving the same attachment again (a retry after
+   * a reconnect) answers the same path.
+   */
+  private async onAttachmentSave(ws: WebSocket, id: Id, params: unknown): Promise<void> {
+    const p = (params ?? {}) as { id?: unknown; name?: unknown; data?: unknown }
+    if (typeof p.id !== 'string' || !/^[\w-]{1,64}$/.test(p.id) || typeof p.name !== 'string' || typeof p.data !== 'string') {
+      return this.replyError(ws, id, HostErrors.invalidParams, 'circle/attachment.save needs { id, name, data }')
+    }
+    const bytes = Buffer.from(p.data, 'base64')
+    const dir = join(this.options.cwd, 'attachments', p.id)
+    const path = join(dir, attachmentName(p.name))
+    try {
+      const existing = await stat(path).catch(() => undefined)
+      if (existing?.size !== bytes.length) {
+        await mkdir(dir, { recursive: true })
+        const partial = `${path}.part`
+        await rm(partial, { force: true }) // left read-only by an earlier attempt
+        await writeFile(partial, bytes)
+        await chmod(partial, 0o444)
+        await rename(partial, path)
+        this.log(`saved attachment ${p.id} (${bytes.length} bytes)`)
+      }
+    } catch (error) {
+      return this.replyError(ws, id, HostErrors.saveFailed, `could not save the file: ${(error as Error).message}`)
+    }
+    this.send(ws, { jsonrpc: '2.0', id, result: { path } })
+  }
+
   /** Sends a runtime frame to the current gateway, or keeps it when none is connected. */
   private toGateway(line: string, keepIfOffline: boolean): void {
     const ws = this.conn
@@ -523,6 +561,13 @@ export class AgentHost {
   private replyError(ws: WebSocket, id: Id | null, code: number, message: string): void {
     this.send(ws, { jsonrpc: '2.0', id, error: { code, message } })
   }
+}
+
+/** A file name safe to create in one directory: no separators, control characters or dot names. */
+export function attachmentName(raw: string): string {
+  const base = raw.split(/[\\/]/).pop() ?? ''
+  const clean = base.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200)
+  return clean === '' || /^\.+$/.test(clean) ? 'file' : clean.replace(/\.part$/, '_part')
 }
 
 function authorized(req: IncomingMessage, token: string): boolean {
