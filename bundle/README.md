@@ -29,7 +29,7 @@ Circle 的 dsh 组合包（bundle）：叠在 `@deepseek-ai/dsh-base` 和 `@deep
 
 为什么 Auto 要靠一个插件：dsh 不允许把 Auto 设成预设默认值（dsh 的 headless 模式也是建好 agent 后再 `permissionPresets.set`），patch 做不到，所以 `circle-permissions` 在每个顶层会话的 agent 创建或恢复时把它设成 Auto。子 agent 不动：Auto 父会话的子 agent 本来就跑 Auto，且审批策略固定为 `never`，拒绝即最终结果。
 
-这个插件只有十几行、只是选一个 dsh 预设，相当于 patch 表达不了的那部分配置，所以放在 bundle 里；Circle 有产品功能的插件（凭证代理、记忆、浏览器等）在 circle-plugins，也由这里用 `insert` 挂上：镜像用 `dsh plugin add file:…` 把它们装进 profile，但它们不是 bundle，dsh 只装不挂，所以要在 `cordis.patch.yml` 末尾为每个插件加一条 `insert`（现在有 `circle-gmail`）。connector 插件会在 `tools/pre-execute` 里按用户对每个工具的设置先做决定，排在 Auto 前面（见 circle-docs/architecture.md「connector 的工具权限按工具设」）。
+这个插件只有十几行、只是选一个 dsh 预设，相当于 patch 表达不了的那部分配置，所以放在 bundle 里；Circle 有产品功能的插件（凭证代理、记忆、浏览器等）在 circle-plugins，也由这里用 `insert` 挂上：镜像用 `dsh plugin add file:…` 把它们装进 profile，但它们不是 bundle，dsh 只装不挂，所以要在 `cordis.patch.yml` 末尾为每个插件加一条 `insert`（现在有 `circle-gmail`、`circle-reminders`）。connector 插件会在 `tools/pre-execute` 里按用户对每个工具的设置先做决定，排在 Auto 前面（见 circle-docs/architecture.md「connector 的工具权限按工具设」）。
 
 ### 怎么确认生效
 

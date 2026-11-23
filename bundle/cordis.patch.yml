@@ -46,3 +46,5 @@
 - insert:
     - id: circle-gmail
       name: '@circle/dsh-gmail'
+    - id: circle-reminders
+      name: '@circle/dsh-reminders'
