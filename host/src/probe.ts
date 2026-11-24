@@ -10,7 +10,7 @@
 //                                      like the gateway's agent endpoint, instead of connecting to it
 //
 // Env: CIRCLE_AGENT_URL (ws://127.0.0.1:8787/v1/dsh), CIRCLE_AGENT_TOKEN,
-//      CIRCLE_MODEL ("provider/model", default deepseek/deepseek-flash), CIRCLE_SESSION (main),
+//      CIRCLE_MODEL ("provider/model", default openai/gpt-6-luna), CIRCLE_SESSION (main),
 //      CIRCLE_PROBE_PORT (--serve: 8081; the endpoint is /v1/agent)
 import { timingSafeEqual } from 'node:crypto'
 import { createInterface } from 'node:readline'
