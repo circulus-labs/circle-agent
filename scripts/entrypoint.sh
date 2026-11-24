@@ -4,7 +4,7 @@
 #   docker compose exec agent bash
 set -eu
 
-mkdir -p "$HOME" "$DSH_HOME/profiles" "$DSH_AGENTS_HOME"
+mkdir -p "$HOME" "$DSH_HOME/profiles" "$DSH_AGENTS_HOME" "$(dirname "$CIRCLE_SETTINGS_FILE")"
 
 # The circle profile comes from the image. Link it into the data volume so the runtime finds
 # it under $DSH_HOME/profiles; anything else in $DSH_HOME (sessions, storages) is user data.
