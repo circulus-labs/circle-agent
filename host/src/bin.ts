@@ -3,8 +3,14 @@
 //
 //   CIRCLE_GATEWAY_URL set    dial out to the gateway's agent endpoint (production; no inbound port)
 //   CIRCLE_GATEWAY_URL unset  listen on /v1/dsh for a gateway or the probe (local development)
+//
+// Model settings from the gateway (settings.ts): CIRCLE_SETTINGS_FILE (custom provider routes,
+// read by the circle profile), $DSH_HOME/.credentials.yaml (provider keys), and the model catalog
+// at $CIRCLE_HOME/models.json. The image sets all three locations.
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { AgentHost, GATEWAY_PATH } from './bridge.js'
 
 const env = process.env
@@ -41,6 +47,11 @@ const host = new AgentHost({
   gatewayUrl,
   listenGateway,
   version,
+  settings: {
+    settingsFile: env.CIRCLE_SETTINGS_FILE ?? join(homedir(), '.circle', 'settings.json'),
+    credentialsFile: join(env.DSH_HOME ?? join(homedir(), '.dsh'), '.credentials.yaml'),
+    modelsFile: join(env.CIRCLE_HOME ?? '/opt/circle', 'models.json'),
+  },
   log,
 })
 

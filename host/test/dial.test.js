@@ -93,7 +93,7 @@ test('dials the gateway with its credential, says hello, and survives a dropped 
     await until(() => gw.connections.length === 1)
     const a = gw.connections[0]
     const hello = await a.next(f => f.method === 'circle/agent.hello')
-    assert.equal(hello.params.protocol, 1)
+    assert.equal(hello.params.protocol, 2)
     assert.equal(hello.params.host.version, '9.9.9')
 
     const echoed = await a.call(1, 'echo', { via: 'dial' })
