@@ -18,6 +18,10 @@
 // cancel method, and restarting the runtime is its documented way to abandon a turn.
 // `circle/attachment.save` puts a file the user sent into the workspace, read-only: dsh's SDK
 // protocol takes images inline but has no way to hand it other files.
+// `circle/settings.*`, `circle/credentials.*` and `circle/models.list` carry the user's model
+// settings from the gateway into the container (settings.ts): provider keys into dsh's credential
+// store, custom provider routes into the file the circle profile reads at startup (applying new
+// ones restarts dsh), and the model catalog out. Like attachments, they need only the disk.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
@@ -25,11 +29,12 @@ import { chmod, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { WebSocket, WebSocketServer } from 'ws'
+import { AgentSettings, SETTINGS_FEATURES, SettingsError, type SettingsPaths } from './settings.js'
 
 export const GATEWAY_PATH = '/v1/dsh'
 
 /** Version of the `circle/*` additions on top of the dsh SDK protocol. */
-export const HOST_PROTOCOL_VERSION = 1
+export const HOST_PROTOCOL_VERSION = 2
 
 /** WebSocket close codes shared with the gateway. */
 export const CloseCodes = {
@@ -77,6 +82,8 @@ export interface HostOptions {
   keepaliveMs?: number
   /** Reported in `circle/agent.hello`. */
   version?: string
+  /** Where the user's model settings live; without it the circle/settings.* family is unavailable. */
+  settings?: SettingsPaths
   /** Notifications kept while no gateway is connected. */
   backlogLimit?: number
   /** First restart delay after the runtime exits; doubles up to 30 s. */
@@ -126,6 +133,7 @@ export class AgentHost {
   private server: Server | undefined
   private wss: WebSocketServer | undefined
   private readonly log: (line: string) => void
+  private readonly settings: AgentSettings | undefined
 
   private dialing: WebSocket | undefined
   private dialTimer: NodeJS.Timeout | undefined
@@ -135,6 +143,7 @@ export class AgentHost {
   constructor(private readonly options: HostOptions) {
     this.restartDelay = options.restartDelayMs ?? 1000
     this.log = options.log ?? (() => {})
+    this.settings = options.settings ? new AgentSettings(options.settings, options.env ?? process.env) : undefined
   }
 
   /** Starts the runtime and the gateway endpoint; resolves with the listening URL. */
@@ -416,6 +425,7 @@ export class AgentHost {
       params: {
         protocol: HOST_PROTOCOL_VERSION,
         host: { version: this.options.version ?? '0.0.0' },
+        features: this.settings ? [...SETTINGS_FEATURES] : [],
         runtime: { state: this.state, initialized: this.initialized !== undefined, restarts: this.restarts },
       },
     })
@@ -467,6 +477,9 @@ export class AgentHost {
 
     // Needs only the disk, so it works while dsh restarts.
     if (frame.method === 'circle/attachment.save') return void this.onAttachmentSave(ws, frame.id, frame.params)
+    if (this.settings && /^circle\/(settings|credentials)\.|^circle\/models\.list$/.test(frame.method)) {
+      return void this.onSettingsCall(ws, frame.id, frame.method, frame.params)
+    }
     if (this.state !== 'running') {
       return this.replyError(ws, frame.id, HostErrors.runtimeUnavailable, `runtime is ${this.state}`)
     }
@@ -502,10 +515,57 @@ export class AgentHost {
   /** Stops the runtime (protocol shutdown first) and starts it again right away. */
   private async onRestartRequest(ws: WebSocket, id: Id): Promise<void> {
     if (this.restartRequested) return this.replyError(ws, id, HostErrors.runtimeUnavailable, 'a restart is already in progress')
-    this.restartRequested = true
     this.log('runtime restart requested by the gateway')
-    await this.stopRuntime()
+    await this.restartRuntime()
     this.send(ws, { jsonrpc: '2.0', id, result: {} })
+  }
+
+  private async restartRuntime(): Promise<void> {
+    this.restartRequested = true
+    await this.stopRuntime()
+  }
+
+  /** The circle/settings.*, circle/credentials.* and circle/models.list family (see settings.ts). */
+  private async onSettingsCall(ws: WebSocket, id: Id, method: string, params: unknown): Promise<void> {
+    const settings = this.settings!
+    const p = (params ?? {}) as Record<string, unknown>
+    try {
+      switch (method) {
+        case 'circle/settings.status':
+          return this.send(ws, { jsonrpc: '2.0', id, result: { features: [...SETTINGS_FEATURES], hash: await settings.settingsHash() } })
+        case 'circle/settings.apply': {
+          const { changed } = await settings.apply(params)
+          // dsh reads the routes when it starts. A process that is starting may have read the old
+          // file already, so it restarts too; one that is waiting to respawn will read the new one.
+          const restarting = changed && this.child !== undefined && !this.restartRequested
+          this.log(changed ? `model settings updated${restarting ? '; restarting the runtime' : ''}` : 'model settings unchanged')
+          this.send(ws, { jsonrpc: '2.0', id, result: { changed, restarting } })
+          if (restarting) await this.restartRuntime()
+          return
+        }
+        case 'circle/credentials.status': {
+          const names = Array.isArray(p.names) ? p.names.filter((n): n is string => typeof n === 'string') : []
+          return this.send(ws, { jsonrpc: '2.0', id, result: { credentials: await settings.credentialStatus(names) } })
+        }
+        case 'circle/credentials.set': {
+          const status = await settings.setCredential(p.name, p.value)
+          this.log(`credential ${String(p.name)} stored`) // never the value
+          return this.send(ws, { jsonrpc: '2.0', id, result: status })
+        }
+        case 'circle/credentials.unset': {
+          const status = await settings.unsetCredential(p.name)
+          this.log(`credential ${String(p.name)} removed`)
+          return this.send(ws, { jsonrpc: '2.0', id, result: status })
+        }
+        case 'circle/models.list':
+          return this.send(ws, { jsonrpc: '2.0', id, result: await settings.modelCatalog() })
+        default:
+          return this.replyError(ws, id, -32601, `agent-host does not handle ${method}`)
+      }
+    } catch (error) {
+      if (error instanceof SettingsError) return this.replyError(ws, id, error.kind === 'invalid' ? HostErrors.invalidParams : HostErrors.saveFailed, error.message)
+      return this.replyError(ws, id, HostErrors.saveFailed, 'settings call failed')
+    }
   }
 
   /**

@@ -46,6 +46,7 @@ COPY --from=circle-plugins --chown=node:node packages/reminders/package.json pac
 COPY --from=circle-plugins --chown=node:node packages/reminders/lib /opt/circle/plugins/reminders/lib
 COPY --from=host-build --chown=node:node /out/host /opt/circle/host
 COPY --chmod=755 scripts/entrypoint.sh /opt/circle/entrypoint.sh
+COPY scripts/export-models.mjs /opt/circle/export-models.mjs
 
 # Build the circle profile once, inside the image. At run time the entrypoint links it into
 # the data volume, so every container runs exactly the profile of its image version.
@@ -56,11 +57,14 @@ RUN DSH_HOME=/opt/circle/dsh-home dsh circle --from-default-profile sdk --help >
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/gmail \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/reminders \
  && DSH_HOME=/opt/circle/dsh-home dsh --profile circle --dump-config > /opt/circle/circle-profile.dump.yml \
+ && node /opt/circle/export-models.mjs /opt/circle/bundle/providers.json \
+      "$(npm root -g)/@deepseek-ai/dsh/node_modules/@earendil-works/pi-ai/dist/providers/data" > /opt/circle/models.json \
  && rm -rf /home/node/.cache /home/node/.npm
 
 ENV HOME=/data/home \
     DSH_HOME=/data/dsh \
     DSH_AGENTS_HOME=/data/agents \
+    CIRCLE_SETTINGS_FILE=/data/circle/settings.json \
     CIRCLE_WORKSPACE=/workspace \
     CIRCLE_AGENT_HOST=0.0.0.0 \
     CIRCLE_AGENT_PORT=8787

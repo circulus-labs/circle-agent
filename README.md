@@ -37,13 +37,13 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 
 连上之后说的就是 dsh 官方的 SDK 协议（按帧的 JSON-RPC 2.0）：
 
-1. `initialize`，参数例如 `{ cwd: "/workspace", provider: "deepseek-official", model: "deepseek-flash", approvalRequests: true, capabilities: { userQuestions: true } }`（Circle 对外写成 `deepseek/deepseek-flash`，见下文「模型命名」）
+1. `initialize`，参数例如 `{ cwd: "/workspace", provider: "openai", model: "gpt-6-luna", approvalRequests: true, capabilities: { userQuestions: true } }`（Circle 对外写成 `openai/gpt-6-luna`，见下文「模型」；网关还会带上 `reasoningEffort`）
 2. `session/resume { sessionId: "main" }`（第一次会报 not found，直接发消息即可创建）
 3. `session/prompt { sessionId: "main", contentBlocks: [{ type: "text", text: "..." }] }`
 4. 接收 `session.event`、`session.status`；回答 `user-question/ask` 和 `approval/request`
 
 方法列表见 [circle-docs/architecture.md](../circle-docs/architecture.md)，`host/src/probe.ts` 是一个完整的最小示例。
-agent-host 自己加的帧都以 `circle/` 开头：每次连上先发 `circle/agent.hello`；运行时重启时发 `circle/runtime.exited` / `started`；网关可以发 `circle/runtime.restart` 让 dsh 立即重启（dsh 没有取消方法，abort 靠它）；用户发来的非图片附件，网关用 `circle/attachment.save` 让 agent-host 存进工作区的 `attachments/<id>/<文件名>`（只读），再把路径告诉模型（图片走 dsh 原生的内联图片，不经过这里）。
+agent-host 自己加的帧都以 `circle/` 开头（协议版本 2）：每次连上先发 `circle/agent.hello`（带 `features`）；运行时重启时发 `circle/runtime.exited` / `started`；网关可以发 `circle/runtime.restart` 让 dsh 立即重启（dsh 没有取消方法，abort 靠它）；用户发来的非图片附件，网关用 `circle/attachment.save` 让 agent-host 存进工作区的 `attachments/<id>/<文件名>`（只读），再把路径告诉模型（图片走 dsh 原生的内联图片，不经过这里）；模型设置走 `circle/settings.status` / `settings.apply`（自定义端点）、`circle/credentials.set` / `unset` / `status`（key）和 `circle/models.list`（模型目录），见下文「模型」和 [docs/architecture.md](docs/architecture.md)。
 
 ## 环境要求
 
@@ -68,9 +68,10 @@ pnpm test
 - 网关断线重连后，未回答的提问会重发，离线期间的通知会补发
 - 运行时崩溃后自动重启；`circle/runtime.restart` 立即重启
 - `circle/attachment.save` 把文件只读地存进工作区，重复保存返回同一路径，拒绝不合法的 id，文件名去掉目录
+- 模型设置：key 写进凭证库（只写不读，保留文件里别的内容和注释，权限 600，并发写入不会写坏，很长的 key 不折行），凭证库优先于环境变量；自定义端点只在内容变化时写入并重启运行时；运行时重启期间这些调用照样能用
 - 外连：带凭证连网关并先发 `circle/agent.hello`，被断开后重连并补发；401 后继续重试；被顶替（4000）后等更久再连；关掉监听后 `/v1/dsh` 不可用而 `/healthz` 仍在；`stop()` 后不再重连
 
-全部显示 `✔` 即通过（连同模型命名的测试共 17 个）。
+全部显示 `✔` 即通过（连同模型命名和模型设置的测试共 23 个）。
 
 ### 2. 容器 + 真实模型
 
@@ -78,7 +79,7 @@ pnpm test
 cp .env.example .env
 ```
 
-在 `.env` 里填好 `CIRCLE_AGENT_TOKEN`（随机字符串，例如用 `openssl rand -hex 32` 生成）和 `DEEPSEEK_API_KEY`，然后启动容器：
+在 `.env` 里填好 `CIRCLE_AGENT_TOKEN`（随机字符串，例如用 `openssl rand -hex 32` 生成）和所选模型的 key（默认模型 `openai/gpt-6-luna` 用 `OPENAI_API_KEY`），然后启动容器：
 
 ```bash
 docker compose up -d --build
@@ -146,17 +147,38 @@ probe 显示 `agent-host dialed in`、`[host] circle/agent.hello ...` 后就可�
 
 - probe 显示 `! turn failed [AUTH]`：模型 key 无效。改 `.env` 后运行 `docker compose up -d`，让容器带着新 key 重建。
 - `initialize` 返回 `-32002`：这个 dsh 进程已经用别的模型初始化过。改了 `CIRCLE_MODEL` 后要运行 `docker compose restart`。
-- `! turn failed [NO_ADAPTER]`：provider 在 dsh 里没有注册对应的路由，见下文「模型命名」。
+- `! turn failed [NO_ADAPTER]`：provider 在 dsh 里没有注册对应的路由，见下文「模型」。
+- `! turn failed [MISSING_CREDENTIAL]`：所选供应商的 key 变量没设置，报错里会写出变量名。
+- `! turn failed [UNKNOWN_MODEL]`：该路由的 catalog 里没有这个模型 id。catalog 跟着 dsh 版本走；新模型可以先用 `custom` 路由接入。
 
-## 模型命名
+## 模型
 
-Circle 对外用一个字符串 `provider/model` 表示模型，例如 `deepseek/deepseek-flash`，方便以后接入别家模型。dsh 的 `initialize` 要求 provider 和 model 分开传，拆分由 [host/src/model-ref.ts](host/src/model-ref.ts) 的 `parseModelRef` 完成，probe 在用，网关以后也可以复用。规则：
+### 命名
 
-- 只按**第一个** `/` 拆，所以 `openrouter/anthropic/claude-sonnet-4-5` 的模型部分是 `anthropic/claude-sonnet-4-5`。
+Circle 对外用一个字符串 `provider/model` 表示模型，例如 `openai/gpt-6-luna`（默认）、`anthropic/claude-haiku-5-5`、`deepseek/deepseek-flash`、`ollama/qwen3:8b`。dsh 的 `initialize` 要求 provider 和 model 分开传，拆分由 [host/src/model-ref.ts](host/src/model-ref.ts) 的 `parseModelRef` 完成，probe 和网关都在用（网关里是一份副本）。规则：
+
+- 只按**第一个** `/` 拆，所以 `openrouter/openai/gpt-6-luna` 的模型部分是 `openai/gpt-6-luna`。
 - provider 先查别名表：目前只有 `deepseek` → `deepseek-official`。查不到时原样当作 dsh 的路由名。
-- 不带 `/` 时，provider 默认是 `deepseek-official`。
+- 不带 `/` 时按模型名推断：`gpt-*`、`o3` 等 → `openai`，`claude-*` → `anthropic`，`gemini-*` → `google`，`grok-*` → `xai`，`deepseek-*` → `deepseek-official`，`kimi-*` → `moonshotai`，`glm-*` → `zai`；都不匹配时用 `openai`。
 
-dsh 里的 provider 是 LLM 适配器插件注册的**路由名**。目前 circle profile 只注册了 DeepSeek 的路由：`deepseek-official` 走 API key，另一条走 DeepSeek 账号。要接 OpenAI、Anthropic 或自建的 OpenAI 兼容网关，需要在 `bundle/cordis.patch.yml` 里给 `llm-pi-ai` 配上 `providers`，每个键就是一个路由名，key 用 `apiKeyEnv` 引用，不要直接写进配置。
+推理强度不属于模型名：网关把它作为 `initialize` 的 `reasoningEffort` 传给 dsh（不传就是模型的默认值）。
+
+### 供应商从哪来
+
+dsh 里的 provider 是 LLM 适配器插件注册的**路由名**，circle profile 注册两类：
+
+- **内置供应商**：列在 [bundle/providers.json](bundle/providers.json)，现在 17 家（OpenAI、Anthropic、Gemini、DeepSeek、OpenRouter、xAI、Mistral、Groq、Moonshot、Z.ai 等），每家写明 key 的名字（`OPENAI_API_KEY` 这样）。DeepSeek 走 dsh 自带的 `dsh-llm-deepseek`，其余走 `dsh-llm-pi-ai`：端点、协议、模型列表和价格来自 dsh 内置的 pi-ai catalog。要加一家 catalog 里有的供应商，在 providers.json 里加一行。
+- **自定义端点**：用户在 Circle 的设置里加的任意 OpenAI 兼容（或 Anthropic 兼容）端点，比如 Ollama、vLLM、LM Studio、硅基流动、通义、豆包、各种代理。网关用 `circle/settings.apply` 发过来，agent-host 写进 `CIRCLE_SETTINGS_FILE`（镜像里是 `/data/circle/settings.json`），然后重启 dsh。
+
+两类都由 [bundle/cordis.patch.yml](bundle/cordis.patch.yml) 里 `llm-pi-ai` 条目的 `!!js` 表达式在 dsh 启动时读出来。镜像构建时 [scripts/export-models.mjs](scripts/export-models.mjs) 把所有内置供应商的模型导出成 `/opt/circle/models.json`（17 家、1000 多个模型，带价格和上下文长度），设置页用它列模型。catalog 跟着 dsh 版本走；catalog 里还没有的新模型可以先用自定义端点接入。
+
+### key 存在哪
+
+key 存在 dsh 的凭证库 `$DSH_HOME/.credentials.yaml`（数据卷上，权限 600），每次请求时读取，dsh 会自动重新加载这个文件，改了 key 不用重启。写入的路径是：客户端设置 → 网关 → `circle/credentials.set` → agent-host 写文件。网关不保存 key，任何接口都读不回 key，最多看到末 4 位。凭证库里没有时，dsh 退回读容器的环境变量（本仓库的 `compose.yaml` 开发时仍从 `.env` 传 key）；circle-gateway 的自部署 compose 不再把 key 放进 agent 的环境变量，因为模型自己运行 `env` 就能看到它们。
+
+没设 key 的供应商不花钱，选中时报 `MISSING_CREDENTIAL`，报错里写着缺哪个名字。
+
+推理模型经自定义端点走 `/v1/chat/completions` 时，有的服务商不允许同时带工具（例如 OpenAI 的 GPT-6 会返回 400），这时把端点的协议改成 `openai-responses`，或者把推理强度设为 `off`。
 
 ## 环境变量
 
@@ -167,12 +189,13 @@ dsh 里的 provider 是 LLM 适配器插件注册的**路由名**。目前 circl
 | `CIRCLE_GATEWAY_URL` | 不设置 | 设置后外连网关（`ws://` 或 `wss://`） |
 | `CIRCLE_AGENT_LISTEN` | 没有网关地址时为 `1`，否则 `0` | 是否开放监听端点 `/v1/dsh`；`/healthz` 总是开放 |
 | `CIRCLE_AGENT_ALLOW_NO_AUTH` | 不设置 | 设为 `1` 时允许空 token，仅限本地开发 |
-| `DEEPSEEK_API_KEY` 等 | — | dsh 读取的模型 key |
+| `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 等 | — | 模型 key 的兜底来源：凭证库里没有时 dsh 读环境变量，见「模型」 |
+| `CIRCLE_SETTINGS_FILE` | `/data/circle/settings.json`（镜像里） | 网关发来的自定义端点，circle profile 在 dsh 启动时读 |
 | `CIRCLE_AGENT_HOST` | `0.0.0.0`（镜像里） | 本地 HTTP 服务的监听地址；外连模式下建议 `127.0.0.1`，只给健康检查用 |
 | `CIRCLE_AGENT_PORT` | `8787` | 容器内监听端口 |
 | `CIRCLE_RUNTIME_COMMAND` | `dsh --profile circle` | agent-host 启动的运行时命令 |
 | `HOST_PORT` | `8787` | compose 发布到宿主机的端口，probe 默认也连这个端口 |
-| `CIRCLE_MODEL` | `deepseek/deepseek-flash` | 仅 probe 使用：`provider/model`，见「模型命名」 |
+| `CIRCLE_MODEL` | `openai/gpt-6-luna` | 仅 probe 使用：`provider/model`，见「模型」 |
 | `CIRCLE_PROBE_PORT` | `8081` | 仅 `probe --serve` 使用：等待外连的端口（路径 `/v1/agent`） |
 
 ## 升级 dsh

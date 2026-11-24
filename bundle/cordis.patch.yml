@@ -10,6 +10,44 @@
 - id: session-log-deepseek
   disabled: true
 
+# Model providers. Circle names a model "provider/model" (README: 模型); `provider` is a dsh route
+# and the gateway passes both halves (plus the reasoning effort) to `initialize`.
+#   catalog routes  providers.json (this package) lists them with their credential reference.
+#                   deepseek-official is dsh-llm-deepseek's, mounted by dsh-base; every other one
+#                   is a dsh-llm-pi-ai route over pi-ai's installed catalog (endpoint, protocol,
+#                   models). Keys resolve per request through dsh's credential store
+#                   ($DSH_HOME/.credentials.yaml, which agent-host writes for the gateway), then the
+#                   environment; they never enter this profile. A route without a key costs
+#                   nothing and fails with MISSING_CREDENTIAL when picked.
+#   custom routes   endpoints the user adds in Circle's settings (Ollama, vLLM, SiliconFlow, a
+#                   proxy...). The gateway sends them to agent-host, which writes
+#                   $CIRCLE_SETTINGS_FILE (default /data/circle/settings.json) and restarts dsh,
+#                   so this expression reads them at startup.
+- id: llm-pi-ai
+  config:
+    providers: !!js >-
+      (() => {
+        const fs = process.getBuiltinModule('node:fs');
+        const read = path => { try { return JSON.parse(fs.readFileSync(path, 'utf8')); } catch { return {}; } };
+        const catalog = read((process.env.CIRCLE_HOME || '/opt/circle') + '/bundle/providers.json').providers || {};
+        const settings = read(process.env.CIRCLE_SETTINGS_FILE || '/data/circle/settings.json');
+        const routes = {};
+        for (const [name, p] of Object.entries(catalog)) if (!p.adapter) routes[name] = { apiKeyEnv: p.key };
+        for (const [name, p] of Object.entries(settings.providers || {})) {
+          if (name in catalog || !p || !p.baseURL || !Array.isArray(p.models) || p.models.length === 0) continue;
+          routes[name] = {
+            displayName: p.displayName || name,
+            api: p.api || 'openai-completions',
+            baseURL: p.baseURL,
+            ...(p.key ? { apiKeyEnv: p.key } : {}),
+            defaultContextWindow: p.contextWindow || 128000,
+            defaultMaxTokens: p.maxTokens || 8192,
+            models: p.models.map(id => ({ id }))
+          };
+        }
+        return routes;
+      })()
+
 # Plugins are chosen by the image, never installed by the model at run time.
 - id: tool-plugin-manager
   disabled: true
