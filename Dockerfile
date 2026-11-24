@@ -40,8 +40,10 @@ ENV TZ=Asia/Singapore \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 
 COPY --chown=node:node bundle /opt/circle/bundle
-COPY --from=circle-plugins --chown=node:node gmail/package.json gmail/README.md /opt/circle/plugins/gmail/
-COPY --from=circle-plugins --chown=node:node gmail/lib /opt/circle/plugins/gmail/lib
+COPY --from=circle-plugins --chown=node:node packages/gmail/package.json packages/gmail/README.md /opt/circle/plugins/gmail/
+COPY --from=circle-plugins --chown=node:node packages/gmail/lib /opt/circle/plugins/gmail/lib
+COPY --from=circle-plugins --chown=node:node packages/reminders/package.json packages/reminders/README.md /opt/circle/plugins/reminders/
+COPY --from=circle-plugins --chown=node:node packages/reminders/lib /opt/circle/plugins/reminders/lib
 COPY --from=host-build --chown=node:node /out/host /opt/circle/host
 COPY --chmod=755 scripts/entrypoint.sh /opt/circle/entrypoint.sh
 
@@ -52,6 +54,7 @@ USER node
 RUN DSH_HOME=/opt/circle/dsh-home dsh circle --from-default-profile sdk --help >/dev/null \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/bundle \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/gmail \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/reminders \
  && DSH_HOME=/opt/circle/dsh-home dsh --profile circle --dump-config > /opt/circle/circle-profile.dump.yml \
  && rm -rf /home/node/.cache /home/node/.npm
 
