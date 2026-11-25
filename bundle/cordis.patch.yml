@@ -86,3 +86,5 @@
       name: '@circle/dsh-gmail'
     - id: circle-reminders
       name: '@circle/dsh-reminders'
+    - id: circle-papers
+      name: '@circle/dsh-papers'
