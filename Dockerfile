@@ -27,9 +27,10 @@ ARG DSH_VERSION
 ARG PNPM_VERSION
 
 # What the agent's shell expects, the sandbox launcher dsh can use, and tini as PID 1.
+# poppler-utils (pdfinfo, pdftotext): how @circle/dsh-papers reads PDFs page by page.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini ca-certificates curl git jq less procps ripgrep bubblewrap \
-      python3 python3-venv \
+      python3 python3-venv poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@${PNPM_VERSION}" && npm cache clean --force
@@ -44,6 +45,8 @@ COPY --from=circle-plugins --chown=node:node packages/gmail/package.json package
 COPY --from=circle-plugins --chown=node:node packages/gmail/lib /opt/circle/plugins/gmail/lib
 COPY --from=circle-plugins --chown=node:node packages/reminders/package.json packages/reminders/README.md /opt/circle/plugins/reminders/
 COPY --from=circle-plugins --chown=node:node packages/reminders/lib /opt/circle/plugins/reminders/lib
+COPY --from=circle-plugins --chown=node:node packages/papers/package.json packages/papers/README.md /opt/circle/plugins/papers/
+COPY --from=circle-plugins --chown=node:node packages/papers/lib /opt/circle/plugins/papers/lib
 COPY --from=host-build --chown=node:node /out/host /opt/circle/host
 COPY --chmod=755 scripts/entrypoint.sh /opt/circle/entrypoint.sh
 COPY scripts/export-models.mjs /opt/circle/export-models.mjs
@@ -56,6 +59,7 @@ RUN DSH_HOME=/opt/circle/dsh-home dsh circle --from-default-profile sdk --help >
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/bundle \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/gmail \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/reminders \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/papers \
  && DSH_HOME=/opt/circle/dsh-home dsh --profile circle --dump-config > /opt/circle/circle-profile.dump.yml \
  && node /opt/circle/export-models.mjs /opt/circle/bundle/providers.json \
       "$(npm root -g)/@deepseek-ai/dsh/node_modules/@earendil-works/pi-ai/dist/providers/data" > /opt/circle/models.json \

@@ -48,7 +48,7 @@ agent-host 自己加的帧都以 `circle/` 开头（协议版本 2）：每次�
 ## 环境要求
 
 - Docker（构建镜像时要用 buildx 的命名构建上下文，Docker Desktop 自带）
-- 旁边要有 [circle-plugins](../circle-plugins) 这个 repo（`../circle-plugins`）：镜像构建时从那里装 Circle 自己的 dsh 插件（现在是 Gmail）。`pnpm image` 和 `docker compose build` 都已经带上了这个构建上下文；直接用 `docker build` 时要加 `--build-context circle-plugins=../circle-plugins`
+- 旁边要有 [circle-plugins](../circle-plugins) 这个 repo（`../circle-plugins`）：镜像构建时从那里装 Circle 自己的 dsh 插件（现在是 Gmail、提醒事项和论文阅读；论文阅读插件用镜像里的 poppler-utils 读 PDF）。`pnpm image` 和 `docker compose build` 都已经带上了这个构建上下文；直接用 `docker build` 时要加 `--build-context circle-plugins=../circle-plugins`
 - Node.js 24.9 或更高、pnpm 10（只在本地开发 agent-host 或运行 probe 时需要）
 
 ## 如何验证
