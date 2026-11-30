@@ -11,7 +11,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "image": "docker build --build-context circle-plugins=../circle-plugins -t circle-agent:dev .",
+    "image": "docker build --build-context circle-plugins=../circle-plugins --build-context circle-gateway=../circle-gateway -t circle-agent:dev .",
     "probe": "node --env-file-if-exists=.env host/dist/probe.js"
   }
 }
