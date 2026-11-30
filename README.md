@@ -8,7 +8,7 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 
 完整步骤（启动、配对、更新、备份、排错）在 **[circle-gateway 的 README](../circle-gateway/README.md#部署和运行)**。这个仓库负责其中构建镜像和检查隔离两步。
 
-旁边要有 [circle-plugins](../circle-plugins) 和 [circle-gateway](../circle-gateway)（镜像从它们取插件和 home 的代码），三个仓库都用 **`dev`** 分支：
+旁边要有 [circle-plugins](../circle-plugins) 和 [circle-gateway](../circle-gateway)（镜像从它们取插件和 home 的代码），三个仓库用同一个分支（`main` 是发布过的版本，`dev` 是开发中的）：
 
 ```bash
 docker build --build-context circle-plugins=../circle-plugins --build-context circle-gateway=../circle-gateway -t circle-agent:e2e .
