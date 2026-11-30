@@ -1,8 +1,49 @@
 # circle-agent
 
 Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSeek Harness）](https://github.com/deepseek-ai/deepseek-harness)，
-加载 Circle 的 profile，并通过 agent-host 把 dsh 的 SDK 协议暴露给 Circle 网关。
+加载 Circle 的 profile。端到端加密（主方案）下，容器里还有对话服务器（home）和 browserd（浏览器和网站密钥），设备经中继和它端到端加密地说话；容器主动连出，不开端口。
 这个 repo 的目标是一个成熟、可批量创建容器的 Docker 镜像；Circle 的产品功能在网关、服务端和客户端里。
+
+## 部署和运行
+
+完整步骤（启动、配对、更新、备份、排错）在 **[circle-gateway 的 README](../circle-gateway/README.md#部署和运行)**。这个仓库负责其中构建镜像和检查隔离两步。
+
+旁边要有 [circle-plugins](../circle-plugins) 和 [circle-gateway](../circle-gateway)（镜像从它们取插件和 home 的代码），三个仓库都用 **`dev`** 分支：
+
+```bash
+docker build --build-context circle-plugins=../circle-plugins --build-context circle-gateway=../circle-gateway -t circle-agent:e2e .
+```
+
+启动（在 circle-gateway 目录里）：
+
+```bash
+cd ../circle-gateway && docker compose -f compose.e2e.yaml up -d --build
+```
+
+改了 `Dockerfile`、`scripts/entrypoint.sh` 或 `browserd/` 之后，重建并启动，再检查隔离，应该输出 `isolation holds`：
+
+```bash
+../circle-agent/scripts/check-isolation.sh circle-e2e-agent-1
+```
+
+`pnpm image` 构建的是 `circle-agent:dev`，给 v1 和本仓库的 `compose.yaml` 用，**端到端的部署不用它**。
+
+## 容器里有什么
+
+| 进程 | 系统用户 | 做什么 |
+|---|---|---|
+| `entrypoint.sh` | root | 设好归属后把下面的进程降权启动；任何一个退出，容器就退出、由 Docker 重启 |
+| home | `circle` | 对话、设备、身份私钥；设了 `CIRCLE_RELAY_URL` 才启动，代码来自 circle-gateway |
+| browserd | `circle` | Chromium、网站密钥（落盘加密，密钥在 `/keys`） |
+| agent-host、dsh、模型的所有工具 | `node` | 读不到、也换不掉 `circle` 和 root 的东西 |
+
+| 卷 | 内容 |
+|---|---|
+| `/data` | 顶层归 root。`circle-home`、`circle-browser` 归 `circle`（700），其余归 `node` |
+| `/workspace` | agent 的工作目录 |
+| `/keys` | 解开网站登录的密钥，要和 `/data` 分开。没挂时退回 `/data`，启动时有警告 |
+
+隔离的边界（挡得住什么、挡不住什么）见 [circle-docs/browser-secrets.md](../circle-docs/browser-secrets.md) 第 4、5 节。要保留 compose 里的 `cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]`；用 `--user node` 跑就没有隔离，也没有 browserd。
 
 - 产品整体架构和路线：[circle-docs](../circle-docs/README.md)
 - 镜像内部设计、agent-host 行为、已知问题：[docs/architecture.md](docs/architecture.md)
@@ -12,20 +53,23 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 
 | 路径 | 内容 |
 |---|---|
-| `Dockerfile` | 镜像：Node 24 + dsh（锁定 `0.2.2-rc.1`）+ circle profile + circle-plugins 里的插件 + agent-host |
-| `compose.yaml` | 本地模拟一个用户的容器 |
+| `Dockerfile` | 镜像：Node 24 + dsh（锁定 `0.2.2-rc.1`）+ circle profile + circle-plugins 里的插件 + agent-host + home + browserd + Chromium |
+| `compose.yaml` | 开发 agent-host 用的单个容器（监听模式，没有 home）。部署用 circle-gateway 的 `compose.e2e.yaml` |
 | `bundle/` | `@circle/dsh-bundle`：叠在 `dsh-base` 和 `dsh-sdk-app` 上的 patch 层（关闭日志上报、换 persona、Auto 权限预设等） |
 | `host/` | `@circle/agent-host`：持有 dsh 子进程，把 stdio JSON-RPC 转成带鉴权的 WebSocket；`probe` 是模拟网关的调试客户端 |
-| `scripts/entrypoint.sh` | 容器入口：把镜像里的 profile 链接进数据卷，然后启动 agent-host |
+| `browserd/` | 浏览器和网站密钥，以 `circle` 用户运行；移植自 DS Bot（Apache-2.0，见 `LICENSE.DS-Bot`） |
+| `scripts/entrypoint.sh` | 容器入口：设好归属，链接 profile，降权启动 home、browserd 和 agent-host |
+| `scripts/check-isolation.sh` | 在运行中的容器里检查模型的工具读不到、也换不掉密钥和身份 |
 | `docker/` | 早先的 dsh + DS Bot 原型容器，只作参考（见文末） |
 
 ## 网关怎么连
 
-两种模式，连接建立以后帧的内容完全一样：
+三种情况，连接建立以后帧的内容完全一样。端到端的部署里，agent-host 连的“网关”就是同一个容器里的 home：
 
 | 模式 | 怎么开 | 用在哪 |
 |---|---|---|
-| **外连**（正式部署） | 设置 `CIRCLE_GATEWAY_URL`，例如 `ws://gateway:8081/v1/agent` | agent-host 带着 agent 凭证主动连网关，断线后带抖动重连；容器不开放入站端口。见 [circle-docs/deployment.md](../circle-docs/deployment.md) |
+| **外连到 home**（端到端，主方案） | 设置 `CIRCLE_RELAY_URL`，入口脚本会启动 home 并把 `CIRCLE_GATEWAY_URL` 设成 `ws://127.0.0.1:8081/v1/agent` | 部署。home 再经中继和设备通信，见 [circle-docs/e2e-relay.md](../circle-docs/e2e-relay.md) |
+| **外连到网关**（v1） | 设置 `CIRCLE_GATEWAY_URL`，例如 `ws://gateway:8081/v1/agent` | agent-host 带着 agent 凭证主动连网关，断线后带抖动重连；容器不开放入站端口。见 [circle-docs/deployment.md](../circle-docs/deployment.md) |
 | **监听**（调试） | 不设置 `CIRCLE_GATEWAY_URL`（或 `CIRCLE_AGENT_LISTEN=1`） | `ws://<容器>:8787/v1/dsh`，给 `probe` 用 |
 
 ```
@@ -33,7 +77,7 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 监听：probe     ──► ws://<容器>:8787/v1/dsh     Authorization: Bearer <agent 凭证>
 ```
 
-自部署的完整组合（网关 + agent）在 [circle-gateway/compose.yaml](../circle-gateway/compose.yaml)；本 repo 的 `compose.yaml` 只起一个 agent 容器，用于开发 agent-host。
+自部署的完整组合在 [circle-gateway/compose.e2e.yaml](../circle-gateway/compose.e2e.yaml)（v1 是 `compose.yaml`）；本 repo 的 `compose.yaml` 只起一个 agent 容器，用于开发 agent-host。
 
 连上之后说的就是 dsh 官方的 SDK 协议（按帧的 JSON-RPC 2.0）：
 
@@ -48,12 +92,14 @@ agent-host 自己加的帧都以 `circle/` 开头（协议版本 2）：每次�
 ## 环境要求
 
 - Docker（构建镜像时要用 buildx 的命名构建上下文，Docker Desktop 自带）
-- 旁边要有 [circle-plugins](../circle-plugins) 这个 repo（`../circle-plugins`）：镜像构建时从那里装 Circle 自己的 dsh 插件（现在是 Gmail、提醒事项和论文阅读；论文阅读插件用镜像里的 poppler-utils 读 PDF）。`pnpm image` 和 `docker compose build` 都已经带上了这个构建上下文；直接用 `docker build` 时要加 `--build-context circle-plugins=../circle-plugins`
+- 旁边要有 [circle-plugins](../circle-plugins)（Gmail、提醒事项、论文阅读、浏览器插件；论文阅读用镜像里的 poppler-utils 读 PDF）和 [circle-gateway](../circle-gateway)（home）。`pnpm image` 和 `docker compose build` 都已经带上这两个构建上下文；直接用 `docker build` 时要自己加，见开头
 - Node.js 24.9 或更高、pnpm 10（只在本地开发 agent-host 或运行 probe 时需要）
 
-## 如何验证
+## 开发和验证
 
-### 1. agent-host 单元测试（不需要 Docker，不花 token）
+部署见开头；这一节是开发 agent-host 和 browserd 用的。
+
+### 1. 单元测试（不需要 Docker，不花 token）
 
 ```bash
 pnpm install
@@ -71,9 +117,9 @@ pnpm test
 - 模型设置：key 写进凭证库（只写不读，保留文件里别的内容和注释，权限 600，并发写入不会写坏，很长的 key 不折行），凭证库优先于环境变量；自定义端点只在内容变化时写入并重启运行时；运行时重启期间这些调用照样能用
 - 外连：带凭证连网关并先发 `circle/agent.hello`，被断开后重连并补发；401 后继续重试；被顶替（4000）后等更久再连；关掉监听后 `/v1/dsh` 不可用而 `/healthz` 仍在；`stop()` 后不再重连
 
-全部显示 `✔` 即通过（连同模型命名和模型设置的测试共 23 个）。
+全部显示 `✔` 即通过。browserd 的测试用本机的 Chrome（macOS 默认路径，别处用 `CIRCLE_TEST_CHROME`；没有就跳过那几个）：按网站填入、脱敏、审批、登录不算提交、落盘加密。
 
-### 2. 容器 + 真实模型
+### 2. 单个容器 + 真实模型（不带 home 和中继）
 
 ```bash
 cp .env.example .env
@@ -184,9 +230,15 @@ key 存在 dsh 的凭证库 `$DSH_HOME/.credentials.yaml`（数据卷上，权�
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
+| `CIRCLE_RELAY_URL` | 不设置 | 中继的 agent 入口，例如 `ws://relay:8090/v2/agent`。设了就启动 home（端到端） |
+| `CIRCLE_RELAY_TOKEN_FILE` | — | 连中继的凭证文件，中继首次启动时生成 |
+| `CIRCLE_RELAY_PUBLIC_URL` | 由 `CIRCLE_RELAY_URL` 推出 | 设备访问中继的地址，写进配对码 |
+| `CIRCLE_BROWSER_DIR` | `/data/circle-browser`（镜像里） | browserd 的数据：浏览器 profile、加密的网站登录 |
+| `CIRCLE_BROWSER_SOCKET`、`…_ADMIN_SOCKET` | `/run/circle/…`（镜像里） | 插件用的 socket；admin socket 只有 home 能用 |
+| `CIRCLE_SECRETS_KEY_FILE` | `/keys/secrets.key`，没挂 `/keys` 时在 `CIRCLE_BROWSER_DIR` 里 | 加密网站登录的密钥，由入口脚本设 |
 | `CIRCLE_AGENT_TOKEN` | — | agent 凭证（外连时出示给网关，监听时要求客户端出示）。和下一项二选一 |
 | `CIRCLE_AGENT_TOKEN_FILE` | — | 从文件读 agent 凭证；文件还没出现时最多等 `CIRCLE_AGENT_TOKEN_WAIT_MS`（120000）毫秒。自部署时网关生成这个文件 |
-| `CIRCLE_GATEWAY_URL` | 不设置 | 设置后外连网关（`ws://` 或 `wss://`） |
+| `CIRCLE_GATEWAY_URL` | 不设置（端到端时由入口脚本设成 home） | 设置后外连网关（`ws://` 或 `wss://`） |
 | `CIRCLE_AGENT_LISTEN` | 没有网关地址时为 `1`，否则 `0` | 是否开放监听端点 `/v1/dsh`；`/healthz` 总是开放 |
 | `CIRCLE_AGENT_ALLOW_NO_AUTH` | 不设置 | 设为 `1` 时允许空 token，仅限本地开发 |
 | `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` 等 | — | 模型 key 的兜底来源：凭证库里没有时 dsh 读环境变量，见「模型」 |
@@ -200,7 +252,7 @@ key 存在 dsh 的凭证库 `$DSH_HOME/.credentials.yaml`（数据卷上，权�
 
 ## 升级 dsh
 
-修改 `Dockerfile` 里的 `DSH_VERSION`，重新构建镜像，再把"如何验证"第 2 步完整跑一遍。
+修改 `Dockerfile` 里的 `DSH_VERSION`，重新构建镜像，再把「开发和验证」第 2 步完整跑一遍，并按开头重建 `circle-agent:e2e`、检查隔离。
 dsh 还在 rc 阶段，升级前先看它的发布说明，确认 `dsh-base`、`dsh-sdk-app` 的 patch 条目 id 没有变化。
 
 ## 关于 `docker/` 和 `.data/`
