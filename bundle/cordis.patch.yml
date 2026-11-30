@@ -88,3 +88,26 @@
       name: '@circle/dsh-reminders'
     - id: circle-papers
       name: '@circle/dsh-papers'
+    # The browser and the user's site credentials: a client of browserd (circle-agent browserd/),
+    # which runs as another system user. Off when $CIRCLE_BROWSER_SOCKET is unset. Looking,
+    # clicking, typing and site lookups skip the Auto review (browserd's rules decide what needs the
+    # user); using logins and uploading do not. `config: { autoReview: true }` reviews everything.
+    - id: circle-browser
+      name: '@circle/dsh-browser'
+
+# Web search: DeepSeek's Search API (one direct request, about 0.5 s) instead of the Messages
+# search the base profile picks, which spends a whole model turn per search and fails whenever
+# that model answers without searching ("no web_search_tool_result blocks"). It still needs
+# DEEPSEEK_API_KEY; without one, dsh withdraws web_search from the model. Only the query goes to
+# DeepSeek: not the user's prompt (sendOriginalQuestion), which would leak the conversation to
+# DeepSeek when the chat model is someone else's. Pages are still fetched from the container
+# (http): DeepSeek's Fetch API gets past some bot walls but sees every URL the agent opens and
+# takes about 10 s; sites that block plain fetches are for the browser.
+- id: web
+  config:
+    searchProvider: deepseek-search-api
+    fetchProvider: http
+- id: web-deepseek-api
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    sendOriginalQuestion: false

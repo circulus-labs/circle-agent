@@ -1,0 +1,311 @@
+// browserd: the agent's browser and the user's site credentials, in a process the model's tools
+// cannot read (it runs as its own system user; see circle-docs/browser-secrets.md).
+//
+// Two local sockets, newline-delimited JSON ({ id, method, params } -> { id, result | error }):
+//   agent socket  for @circle/dsh-browser in dsh: browser actions and credential *handles*.
+//                 No way to run page JavaScript, read cookies or read a credential's value.
+//   admin socket  for the home server only (mode 600): manage credentials, watch the browser.
+//                 `view.subscribe` turns the connection into a stream of { event } frames.
+import { randomUUID } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { dirname, join } from 'node:path'
+import { ApprovalNeeded, openBrowser } from './session.js'
+import { FIELDS, SecretError, SecretStore, originMatches } from './secrets.js'
+
+const IDLE_MS = 15 * 60_000
+const MAX_LINE = 1024 * 1024
+/** How long the user's answer to "use this login?" stands: the token, then the grant it buys. */
+const SECRET_TOKEN_MS = 5 * 60_000
+const SECRET_GRANT_MS = 5 * 60_000
+
+export function createDaemon({
+  dir,
+  keyFile,
+  agentSocket,
+  adminSocket,
+  chromium,
+  headless = true,
+  channel,
+  executablePath,
+  uploadRoots = [],
+  idleMs = IDLE_MS,
+  log = () => {},
+}) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const secrets = new SecretStore(join(dir, 'secrets.json'), { ...(keyFile ? { keyFile } : {}), log })
+  const redact = text => secrets.redact(text)
+  let session
+  let opening
+  let idleTimer
+  let queue = Promise.resolve()
+  const viewers = new Set()
+  let cast // { page, cdp }
+  const servers = []
+  const connections = new Set()
+
+  // ------------------------------------------------------------------ browser
+
+  async function browser() {
+    touch()
+    if (session) return session
+    opening ??= openBrowser({ chromium, profileDir: join(dir, 'profile'), headless, channel, executablePath, uploadRoots, redact, onPage: () => void recast() })
+      .then(opened => {
+        session = opened
+        log('browser started')
+        void recast()
+        return opened
+      })
+      .finally(() => {
+        opening = undefined
+      })
+    return opening
+  }
+
+  function touch() {
+    clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => {
+      if (viewers.size > 0) return touch()
+      void closeBrowser('idle')
+    }, idleMs)
+    idleTimer.unref?.()
+  }
+
+  async function closeBrowser(reason) {
+    const open = session
+    session = undefined
+    await stopCast()
+    if (open) {
+      await open.close()
+      log(`browser closed (${reason})`)
+    }
+    broadcast({ event: 'idle' })
+  }
+
+  /** One action at a time: the session is not built for concurrent use. */
+  function serial(fn) {
+    const run = queue.then(fn, fn)
+    queue = run.catch(() => {})
+    return run
+  }
+
+  // ------------------------------------------------------------------ live view
+
+  function broadcast(message) {
+    const line = `${JSON.stringify(message)}\n`
+    for (const socket of viewers) socket.write(line)
+  }
+
+  async function stopCast() {
+    const current = cast
+    cast = undefined
+    if (current) await current.cdp.detach().catch(() => {})
+  }
+
+  /** Streams the page the agent works in, while someone watches. */
+  async function recast() {
+    if (viewers.size === 0 || !session) return stopCast()
+    const page = session.activePage()
+    if (!page) return stopCast()
+    if (cast?.page === page) return
+    await stopCast()
+    try {
+      const cdp = await page.context().newCDPSession(page)
+      cast = { page, cdp }
+      cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+        if (cast?.cdp !== cdp) return
+        broadcast({ event: 'frame', mime: 'image/jpeg', data, url: page.url() })
+        cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {})
+      })
+      await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 55, maxWidth: 1280, maxHeight: 900, everyNthFrame: 1 })
+      // A still page sends no frames: start with one.
+      const shot = await page.screenshot({ type: 'jpeg', quality: 55 }).catch(() => undefined)
+      if (shot && cast?.cdp === cdp) broadcast({ event: 'frame', mime: 'image/jpeg', data: shot.toString('base64'), url: page.url() })
+    } catch (error) {
+      log(`live view failed: ${error.message}`)
+    }
+  }
+
+  // ------------------------------------------------------------------ methods
+
+  const text = value => ({ text: redact(String(value)) })
+
+  /** What the model may know about a credential: never the value, nor a hint of it. */
+  const handle = info => ({
+    id: info.id,
+    name: info.name,
+    origins: info.origins,
+    hasUsername: Boolean(info.username),
+    hasTotp: info.hasTotp,
+    policy: info.policy,
+    ...(info.temporary ? { temporary: true } : {}),
+  })
+
+  // Credentials set to "ask": the user approves using one on a site, which then holds for a few
+  // minutes (a login types two or three fields).
+  const secretTokens = new Map() // token -> { key, expires }
+  const secretGrants = new Map() // "id origin" -> expires
+  function authorizeSecret(info, origin, token) {
+    if (info.policy !== 'ask') return
+    const now = Date.now()
+    const key = `${info.id} ${origin}`
+    for (const [k, v] of secretTokens) if (v.expires < now) secretTokens.delete(k)
+    if ((secretGrants.get(key) ?? 0) > now) return
+    const pending = token ? secretTokens.get(token) : undefined
+    if (pending?.key === key) {
+      secretTokens.delete(token)
+      secretGrants.set(key, now + SECRET_GRANT_MS)
+      return
+    }
+    const fresh = randomUUID()
+    secretTokens.set(fresh, { key, expires: now + SECRET_TOKEN_MS })
+    throw new ApprovalNeeded({ kind: 'secret', label: info.name, origin, host: new URL(origin).host }, fresh)
+  }
+
+  /** The origin to look logins up for: the given URL's, else the current page's. */
+  function siteOf(site) {
+    const text = site === undefined || site === null || site === '' ? session?.url() ?? '' : String(site)
+    let url
+    try {
+      url = new URL(text)
+    } catch {
+      throw site ? new SecretError(`not a URL: "${site}"`) : new SecretError('no page is open: open the login page first, or pass site', 'no_page')
+    }
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw site ? new SecretError(`not a web site: "${site}"`) : new SecretError('the current page is not a web site: open the login page first, or pass site', 'no_page')
+    }
+    return url.origin
+  }
+
+  const agentMethods = {
+    status: async () => ({ open: Boolean(session), url: session?.url() ?? '', title: session ? redact(await session.title()) : '' }),
+    open: async p => text(await (await browser()).open(p.url)),
+    snapshot: async () => text(await (await browser()).snapshotText()),
+    click: async p => text(await (await browser()).click(p.ref, { confirm: Boolean(p.confirm), approval: p.approval })),
+    type: async p => text(await (await browser()).type(p.ref, String(p.text ?? ''), { submit: Boolean(p.submit), approval: p.approval })),
+    select: async p => text(await (await browser()).select(p.ref, p.values)),
+    press: async p => text(await (await browser()).press(p.key, { approval: p.approval })),
+    tabs: async p => {
+      const s = await browser()
+      if (p.action === 'select') return text(await s.selectTab(p.index))
+      if (p.action === 'close') return text(await s.closeTab(p.index))
+      const tabs = await s.tabs()
+      return text(tabs.map(t => `[${t.index}]${t.current ? ' (current)' : ''} ${t.title || '(untitled)'} — ${t.url}`).join('\n') || '(no tabs)')
+    },
+    back: async () => text(await (await browser()).back()),
+    scroll: async p => text(await (await browser()).scroll(p.direction === 'up' ? 'up' : 'down')),
+    screenshot: async () => {
+      const shot = await (await browser()).screenshot()
+      return { text: `Screenshot of ${shot.url}.`, image: shot.image }
+    },
+    upload: async p => text(await (await browser()).upload(p.ref, p.paths, { approval: p.approval })),
+    /**
+     * The logins for one site: `site` (a URL), or the page the browser is on. Never the whole list:
+     * the model only needs to know whether there is a login for where it is.
+     */
+    'secrets.list': async p => {
+      const site = siteOf(p.site)
+      return { site, secrets: secrets.list({ temporary: true }).filter(s => s.origins.some(o => originMatches(o, site))).map(handle) }
+    },
+    fill_secret: async p => {
+      if (!FIELDS.includes(p.field)) throw new SecretError(`field must be one of ${FIELDS.join(', ')}`)
+      const s = await browser()
+      const resolve = origin => secrets.resolve(String(p.secret), p.field, origin, { authorize: (info, at) => authorizeSecret(info, at, p.approval) })
+      const result = await s.fillSecret(p.ref, resolve, { submit: Boolean(p.submit), approval: p.approval, secret: String(p.secret), field: p.field })
+      log(`filled ${p.secret}.${p.field}`)
+      return text(result)
+    },
+  }
+
+  const adminMethods = {
+    status: agentMethods.status,
+    'secrets.list': async () => ({ secrets: secrets.list() }),
+    'secrets.set': async p => ({ secret: secrets.set(String(p.id ?? ''), p.input ?? {}) }),
+    /** A new credential; browserd picks a free handle. `temporary`: kept in memory for the current task only. */
+    'secrets.create': async p => ({ secret: secrets.create(p.input ?? {}, { temporary: p.temporary === true, suggested: p.suggested }) }),
+    'secrets.delete': async p => ({ deleted: secrets.delete(String(p.id ?? '')) }),
+    'browser.close': async () => {
+      await closeBrowser('closed by the user')
+      return { closed: true }
+    },
+  }
+
+  // ------------------------------------------------------------------ sockets
+
+  function serve(path, mode, methods, { admin }) {
+    mkdirSync(dirname(path), { recursive: true })
+    if (existsSync(path)) unlinkSync(path)
+    const server = createServer(socket => {
+      connections.add(socket)
+      socket.on('close', () => connections.delete(socket))
+      let buffer = ''
+      socket.setEncoding('utf8')
+      socket.on('error', () => {})
+      socket.on('close', () => {
+        if (viewers.delete(socket) && viewers.size === 0) void stopCast()
+      })
+      socket.on('data', chunk => {
+        buffer += chunk
+        if (buffer.length > MAX_LINE) return socket.destroy()
+        let newline
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline)
+          buffer = buffer.slice(newline + 1)
+          if (line.trim()) void handle(socket, line)
+        }
+      })
+    })
+    async function handle(socket, line) {
+      let request
+      try {
+        request = JSON.parse(line)
+      } catch {
+        return socket.write(`${JSON.stringify({ id: null, error: { code: 'bad_request', message: 'not JSON' } })}\n`)
+      }
+      const reply = body => socket.writable && socket.write(`${JSON.stringify({ id: request.id ?? null, ...body })}\n`)
+      if (admin && request.method === 'view.subscribe') {
+        viewers.add(socket)
+        reply({ result: { subscribed: true } })
+        if (session) void recast().then(() => cast || broadcast({ event: 'idle' }))
+        else socket.write(`${JSON.stringify({ event: 'idle' })}\n`)
+        return
+      }
+      const method = methods[request.method]
+      if (!method) return reply({ error: { code: 'unknown_method', message: `unknown method ${request.method}` } })
+      try {
+        const params = typeof request.params === 'object' && request.params !== null ? request.params : {}
+        const result = await (admin && request.method.startsWith('secrets.') ? method(params) : serial(() => method(params)))
+        reply({ result })
+      } catch (error) {
+        if (error instanceof ApprovalNeeded) return reply({ result: { needsApproval: { token: error.token, ...error.action } } })
+        const code = error instanceof SecretError ? `secret_${error.code}` : 'failed'
+        reply({ error: { code, message: redact(String(error?.message ?? error)).slice(0, 2000) } })
+      }
+    }
+    return new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(path, () => {
+        chmodSync(path, mode)
+        servers.push({ server, path })
+        resolve()
+      })
+    })
+  }
+
+  return {
+    secrets,
+    async start() {
+      await serve(agentSocket, 0o666, agentMethods, { admin: false })
+      await serve(adminSocket, 0o600, adminMethods, { admin: true })
+      log(`agent socket ${agentSocket}, admin socket ${adminSocket}, ${secrets.list().length} credential(s)`)
+    },
+    async stop() {
+      clearTimeout(idleTimer)
+      for (const socket of connections) socket.destroy()
+      viewers.clear()
+      await closeBrowser('stopping')
+      await Promise.all(servers.map(({ server }) => new Promise(resolve => server.close(() => resolve()))))
+      for (const { path } of servers) if (existsSync(path)) unlinkSync(path)
+    },
+  }
+}
