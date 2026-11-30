@@ -1,0 +1,30 @@
+{
+  "$comment": "Model providers the circle profile registers, keyed by dsh route name. `key` is the credential reference (an env-var-style name) the route reads per request from dsh's credential store, falling back to the environment. Routes without `adapter` are dsh-llm-pi-ai routes over pi-ai's installed catalog; `deepseek-official` is served by dsh-llm-deepseek, which dsh-base mounts. Read by cordis.patch.yml (the llm-pi-ai row), scripts/export-models.mjs and agent-host.",
+  "providers": {
+    "openai": { "name": "OpenAI", "key": "OPENAI_API_KEY" },
+    "anthropic": { "name": "Anthropic", "key": "ANTHROPIC_API_KEY" },
+    "google": { "name": "Google Gemini", "key": "GEMINI_API_KEY" },
+    "deepseek-official": {
+      "name": "DeepSeek",
+      "key": "DEEPSEEK_API_KEY",
+      "adapter": "deepseek",
+      "models": [
+        { "id": "deepseek-flash", "name": "DeepSeek Flash" },
+        { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro" }
+      ]
+    },
+    "openrouter": { "name": "OpenRouter", "key": "OPENROUTER_API_KEY" },
+    "xai": { "name": "xAI", "key": "XAI_API_KEY" },
+    "mistral": { "name": "Mistral", "key": "MISTRAL_API_KEY" },
+    "groq": { "name": "Groq", "key": "GROQ_API_KEY" },
+    "cerebras": { "name": "Cerebras", "key": "CEREBRAS_API_KEY" },
+    "together": { "name": "Together AI", "key": "TOGETHER_API_KEY" },
+    "fireworks": { "name": "Fireworks", "key": "FIREWORKS_API_KEY" },
+    "huggingface": { "name": "Hugging Face", "key": "HF_TOKEN" },
+    "nvidia": { "name": "NVIDIA", "key": "NVIDIA_API_KEY" },
+    "vercel-ai-gateway": { "name": "Vercel AI Gateway", "key": "AI_GATEWAY_API_KEY" },
+    "moonshotai": { "name": "Moonshot Kimi", "key": "MOONSHOT_API_KEY" },
+    "zai": { "name": "Z.ai GLM", "key": "ZAI_API_KEY" },
+    "minimax": { "name": "MiniMax", "key": "MINIMAX_API_KEY" }
+  }
+}

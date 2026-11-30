@@ -30,7 +30,7 @@ dsh 的 SDK 模式是"一个客户端通过 stdio 驱动一个运行时"。agent
 - **连接方向**：设置了 `CIRCLE_GATEWAY_URL` 时外连（正式部署，见 [circle-docs/deployment.md](../../circle-docs/deployment.md)）：带 `Authorization: Bearer <agent 凭证>` 主动连网关；断线后按 1s 起、最长 60s 的指数退避加全随机抖动重连；被网关以 4000（被顶替）关闭时 5 分钟后再试，401 / 4001 时按最长间隔重试；每 30s ping 一次，收不到 pong 就断开重连。没有网关地址时是监听模式，网关（或 probe）连进来，只用于调试。
 - **鉴权**：外连时出示 agent 凭证；监听时只接受带 `Authorization: Bearer <agent 凭证>` 的 WebSocket。凭证来自 `CIRCLE_AGENT_TOKEN` 或 `CIRCLE_AGENT_TOKEN_FILE`。
 - **单连接**：同一时间只服务一个网关连接；新连接会顶掉旧连接（关闭码 4000）。
-- **hello**：每条新连接的第一帧是 `circle/agent.hello { protocol, host: { version }, runtime: { state, initialized, restarts } }`。
+- **hello**：每条新连接的第一帧是 `circle/agent.hello { protocol: 2, host: { version }, features, runtime: { state, initialized, restarts } }`，`features` 是 `["settings", "credentials", "models"]`。
 - **id 重映射**：网关的请求 id 换成内部 id，所以新连接可以随意复用 id；旧连接未完成的请求，结果会被丢弃。
 - **initialize 缓存**：每个 dsh 进程只真正 `initialize` 一次；之后的连接用相同参数调用会直接拿到缓存结果，参数不同则返回 `-32002`。
 - **提问与审批不丢**：dsh 发出的 `user-question/ask`、`approval/request` 在被回答之前一直保留，新连接上来会重发。
@@ -38,8 +38,16 @@ dsh 的 SDK 模式是"一个客户端通过 stdio 驱动一个运行时"。agent
 - **崩溃重启**：dsh 退出后按 1s、2s、4s……（最长 30s）重启，并发 `circle/runtime.exited` / `circle/runtime.started`。重启后网关要重新 `initialize` 并 `session/resume`。
 - **按需重启**：网关发 `circle/runtime.restart` 请求时，先走下面的优雅关闭，再立即重启（不退避），`exited` 里带 `requested: true`。dsh 的 SDK 协议没有取消方法，这是打断一个回合的唯一办法。
 - **优雅关闭**：SIGTERM 时依次尝试协议 `shutdown`、关闭 stdin、SIGTERM、SIGKILL。
+- **存附件**：`circle/attachment.save { id, name, data }`（data 是 base64）把用户发的文件写到 `<工作目录>/attachments/<id>/<文件名>`，权限 0444，返回 `{ path }`。文件名去掉目录和控制字符；同一个附件再存一次（断线重发）直接返回同一个路径。先写 `.part` 再改名，不会留下半个文件。只碰磁盘，dsh 重启期间也能用。dsh 的 SDK 协议只能内联图片，其他文件靠这个交给 agent。
+- **模型设置**（[host/src/settings.ts](../host/src/settings.ts)，都只碰磁盘，dsh 重启期间也能用）：
+  - `circle/settings.status` → `{ features, hash }`：`hash` 是容器里自定义端点的版本（还没收到过时为 `null`）。旧镜像不认识这个方法，会返回 `-32601`，网关据此知道它不支持设置。
+  - `circle/settings.apply { hash, providers }` → `{ changed, restarting }`：`hash` 变了才写 `CIRCLE_SETTINGS_FILE`（先写 `.part` 再改名），写完如果 dsh 在跑就重启它（circle profile 在 dsh 启动时读这个文件）。
+  - `circle/credentials.set { name, value }` / `circle/credentials.unset { name }` → `{ configured, source?, hint? }`：改 dsh 的凭证库 `$DSH_HOME/.credentials.yaml` 的 `refs`。一次只写一个、写临时文件再改名、权限 600、保留注释和别的插件写的 `records`、不折行。dsh 自己会重新加载，不用重启。`name` 必须像 `OPENAI_API_KEY`。日志只记名字，不记值。
+  - `circle/credentials.status { names }` → `{ credentials: { NAME: { configured, source: "store" | "env", hint } } }`：`hint` 是末 4 位（key 至少 16 个字符时才给），永远不返回 key 本身。
+  - `circle/models.list` → 镜像构建时导出的 `/opt/circle/models.json`。
+  agent-host 不解释这些内容，只负责存到 dsh 读取的位置。
 
-错误码：`-32001` 运行时不可用，`-32002` 已用不同参数初始化，`-32600` / `-32700` 帧格式错误。
+错误码：`-32001` 运行时不可用，`-32002` 已用不同参数初始化，`-32003` 附件或设置没存成，`-32602` 参数不对，`-32600` / `-32700` 帧格式错误。
 
 ## Circle bundle 改了什么
 

@@ -9,6 +9,7 @@ services:
       context: .
       additional_contexts:
         circle-plugins: ../circle-plugins   # Circle's dsh plugins (sibling checkout)
+        circle-gateway: ../circle-gateway   # the home server for plan B (sibling checkout)
     image: circle-agent:dev
     container_name: circle-agent
     restart: unless-stopped
@@ -26,7 +27,11 @@ services:
     volumes:
       - circle-data:/data            # dsh sessions and storages, agent home
       - circle-workspace:/workspace  # the agent's working folder
+      - circle-keys:/keys            # seals the stored logins; do not back it up together with /data
     cap_drop: [ALL]
+    # The entrypoint starts as root to give browserd and the home server their own system user,
+    # then drops every process to its user (which loses these). See circle-agent scripts/entrypoint.sh.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
     pids_limit: 512
@@ -35,3 +40,4 @@ services:
 volumes:
   circle-data:
   circle-workspace:
+  circle-keys:

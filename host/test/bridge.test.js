@@ -2,15 +2,18 @@
 // questions and notifications across gateway reconnects, and restart after a crash.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
-import { AgentHost } from '../dist/bridge.js'
+import { AgentHost, attachmentName } from '../dist/bridge.js'
 
 const FAKE = fileURLToPath(new URL('./fake-runtime.mjs', import.meta.url))
 const TOKEN = 'test-token'
 
-async function startHost() {
-  const host = new AgentHost({ command: [process.execPath, FAKE], cwd: process.cwd(), token: TOKEN, host: '127.0.0.1', port: 0, restartDelayMs: 50 })
+async function startHost({ cwd = process.cwd() } = {}) {
+  const host = new AgentHost({ command: [process.execPath, FAKE], cwd, token: TOKEN, host: '127.0.0.1', port: 0, restartDelayMs: 50 })
   const url = await host.start()
   await until(() => host.status().runtime === 'running')
   return { host, ws: url.replace('http', 'ws') + '/v1/dsh', http: url }
@@ -167,5 +170,31 @@ test('circle/runtime.restart stops the runtime and starts it again without backo
     a.ws.close()
   } finally {
     await host.stop()
+  }
+})
+
+test('circle/attachment.save writes the file read-only into the workspace', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'circle-host-'))
+  const { host, ws } = await startHost({ cwd: workspace })
+  try {
+    const c = connect(ws)
+    await c.opened
+    const bytes = Buffer.from('%PDF-1.7 hello')
+    const saved = await c.call(1, 'circle/attachment.save', { id: 'att_1', name: '../报告 v2.pdf', data: bytes.toString('base64') })
+    assert.equal(saved.result.path, join(workspace, 'attachments', 'att_1', '报告 v2.pdf'))
+    assert.deepEqual(readFileSync(saved.result.path), bytes)
+    assert.equal(statSync(saved.result.path).mode & 0o777, 0o444)
+
+    // A retry answers the same path; a bad id is refused.
+    const again = await c.call(2, 'circle/attachment.save', { id: 'att_1', name: '../报告 v2.pdf', data: bytes.toString('base64') })
+    assert.equal(again.result.path, saved.result.path)
+    const bad = await c.call(3, 'circle/attachment.save', { id: '../escape', name: 'x', data: '' })
+    assert.equal(bad.error.code, -32602)
+
+    assert.deepEqual(['', '.', '..', 'a/b\\c.txt', 'x\u0007y', 'f.part'].map(attachmentName), ['file', 'file', 'file', 'c.txt', 'xy', 'f_part'])
+    c.ws.close()
+  } finally {
+    await host.stop()
+    rmSync(workspace, { recursive: true, force: true })
   }
 })

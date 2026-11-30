@@ -10,6 +10,44 @@
 - id: session-log-deepseek
   disabled: true
 
+# Model providers. Circle names a model "provider/model" (README: 模型); `provider` is a dsh route
+# and the gateway passes both halves (plus the reasoning effort) to `initialize`.
+#   catalog routes  providers.json (this package) lists them with their credential reference.
+#                   deepseek-official is dsh-llm-deepseek's, mounted by dsh-base; every other one
+#                   is a dsh-llm-pi-ai route over pi-ai's installed catalog (endpoint, protocol,
+#                   models). Keys resolve per request through dsh's credential store
+#                   ($DSH_HOME/.credentials.yaml, which agent-host writes for the gateway), then the
+#                   environment; they never enter this profile. A route without a key costs
+#                   nothing and fails with MISSING_CREDENTIAL when picked.
+#   custom routes   endpoints the user adds in Circle's settings (Ollama, vLLM, SiliconFlow, a
+#                   proxy...). The gateway sends them to agent-host, which writes
+#                   $CIRCLE_SETTINGS_FILE (default /data/circle/settings.json) and restarts dsh,
+#                   so this expression reads them at startup.
+- id: llm-pi-ai
+  config:
+    providers: !!js >-
+      (() => {
+        const fs = process.getBuiltinModule('node:fs');
+        const read = path => { try { return JSON.parse(fs.readFileSync(path, 'utf8')); } catch { return {}; } };
+        const catalog = read((process.env.CIRCLE_HOME || '/opt/circle') + '/bundle/providers.json').providers || {};
+        const settings = read(process.env.CIRCLE_SETTINGS_FILE || '/data/circle/settings.json');
+        const routes = {};
+        for (const [name, p] of Object.entries(catalog)) if (!p.adapter) routes[name] = { apiKeyEnv: p.key };
+        for (const [name, p] of Object.entries(settings.providers || {})) {
+          if (name in catalog || !p || !p.baseURL || !Array.isArray(p.models) || p.models.length === 0) continue;
+          routes[name] = {
+            displayName: p.displayName || name,
+            api: p.api || 'openai-completions',
+            baseURL: p.baseURL,
+            ...(p.key ? { apiKeyEnv: p.key } : {}),
+            defaultContextWindow: p.contextWindow || 128000,
+            defaultMaxTokens: p.maxTokens || 8192,
+            models: p.models.map(id => ({ id }))
+          };
+        }
+        return routes;
+      })()
+
 # Plugins are chosen by the image, never installed by the model at run time.
 - id: tool-plugin-manager
   disabled: true
@@ -46,3 +84,30 @@
 - insert:
     - id: circle-gmail
       name: '@circle/dsh-gmail'
+    - id: circle-reminders
+      name: '@circle/dsh-reminders'
+    - id: circle-papers
+      name: '@circle/dsh-papers'
+    # The browser and the user's site credentials: a client of browserd (circle-agent browserd/),
+    # which runs as another system user. Off when $CIRCLE_BROWSER_SOCKET is unset. Looking,
+    # clicking, typing and site lookups skip the Auto review (browserd's rules decide what needs the
+    # user); using logins and uploading do not. `config: { autoReview: true }` reviews everything.
+    - id: circle-browser
+      name: '@circle/dsh-browser'
+
+# Web search: DeepSeek's Search API (one direct request, about 0.5 s) instead of the Messages
+# search the base profile picks, which spends a whole model turn per search and fails whenever
+# that model answers without searching ("no web_search_tool_result blocks"). It still needs
+# DEEPSEEK_API_KEY; without one, dsh withdraws web_search from the model. Only the query goes to
+# DeepSeek: not the user's prompt (sendOriginalQuestion), which would leak the conversation to
+# DeepSeek when the chat model is someone else's. Pages are still fetched from the container
+# (http): DeepSeek's Fetch API gets past some bot walls but sees every URL the agent opens and
+# takes about 10 s; sites that block plain fetches are for the browser.
+- id: web
+  config:
+    searchProvider: deepseek-search-api
+    fetchProvider: http
+- id: web-deepseek-api
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    sendOriginalQuestion: false
