@@ -2,12 +2,12 @@
 
 无需安装 Docker 或 Node.js，打开 `.dmg` 将 `Circle.app` 拖入「应用程序」即可同时安装 Circle 桌面客户端与本机 Agent 运行时。
 
-## 首次启动与绑定流程
+## 首次启动与配对（不需要账号）
 
-1. 打开 `Circle.app`，首次进入显示 **「本机 Agent（账号登录）」** 界面（默认连接 `https://circulus.top`）。
-2. 完成账号**注册**或**登录**后，客户端自动调用 `POST /api/agents` 将当前这台 Mac 的 Agent 登记到你的账号名下，获取专属 `agentId` 与中继凭证。
-3. 桌面端自动在后台拉起内置的 `agent-runtime`（含独立 `node`、`dsh`、`home`、`agent-host` 以及在检测到本机 Chrome/Chromium 时自动启用的 `browserd`），并在本机自动完成 Noise IK 端到端加密配对，直接进入对话界面。
-4. 之后每次打开 `Circle.app`，后台会自动拉起本机已登记的 Agent；退出应用时自动优雅停止子进程。
+1. 打开 `Circle.app`，点「启动」。内置的 agent 在本机生成两把密钥：X25519（端到端加密的身份，写在配对码里）和 Ed25519（向中继证明自己）。
+2. agent 主动连到中继（默认 `wss://circulus.top/v2/agent`），对中继的挑战签名。它在中继上的 id 是公钥的哈希，所以不用登记，别人知道 id 也冒充不了。
+3. 这台 Mac 的窗口自动和它配对。要加手机：设置 → 设备 → 添加设备，用手机扫二维码。
+4. 中继只转发密文。换中继：启动前设 `CIRCLE_RELAY_URL`。
 
 ## 本机目录与沙箱边界（`~/.circle/workspace`）
 
@@ -18,7 +18,6 @@
 - **授权卡片**：要读写工作区以外的文件时弹卡片，只对那一次调用有效；拒绝就不执行（`bundle/lib/workspace-guard.js`、`workspace-lock.js`）。命令里看不出路径、被系统拦下时，模型可以带理由申请放开这一次，同样弹卡片。
 - **Circle 自己的状态**：`~/.circle` 里除工作区以外的部分（身份私钥、凭证、浏览器资料）永远不可访问，批准过的命令也读不到。
 - **挡不住的**：网络不限制；批准放开的那一条命令能访问用户的其他文件；PDF 解析（papers 插件）等 dsh 进程内的代码只受路径门禁约束，不在 Seatbelt 里。
-- 同一台 Mac 换账号登录时，前一个账号的数据移到 `~/.circle/previous-accounts/`，不会混用。
 
 验证（真实 dsh + 本机假模型，不花 token），应该输出 `workspace lock holds`；打包时也会自动跑：
 

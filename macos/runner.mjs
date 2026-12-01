@@ -9,7 +9,7 @@
 //     complete end-to-end Noise IK pairing automatically after account sign-in.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -89,33 +89,9 @@ function ensureAgentToken() {
 }
 ensureAgentToken()
 
-// Read account enrollment config written by the desktop client after login.
-const enrollmentFile = join(stateDir, 'agent-enrollment.json')
-if (!existsSync(enrollmentFile)) {
-  console.error(`[runner] missing ${enrollmentFile}`)
-  process.exit(1)
-}
-const enrollment = JSON.parse(readFileSync(enrollmentFile, 'utf8'))
-// Whose conversations, device list and model keys are in home/ and dsh/. Another account on this
-// Mac starts empty (the old data is set aside, not deleted); the same account with a new agent
-// slot keeps everything but its pairings, which name the old slot.
-const ownerFile = join(stateDir, 'owner.json')
-const owner = existsSync(ownerFile) ? JSON.parse(readFileSync(ownerFile, 'utf8')) : undefined
-if (owner && (owner.userId !== enrollment.userId || (owner.server ?? '') !== (enrollment.server ?? ''))) {
-  const aside = join(stateDir, 'previous-accounts', `${owner.userId}-${Date.now()}`)
-  ensureDir(aside, 0o700)
-  for (const name of ['home', 'dsh', 'browser', 'secrets', 'agents', 'settings.json'])
-    if (existsSync(join(stateDir, name))) renameSync(join(stateDir, name), join(aside, name))
-  for (const dir of [homeDataDir, browserDir, secretsDir, dshAgentsHome, join(dshHome, 'profiles')]) ensureDir(dir, 0o700)
-  linkProfile()
-  ensureAgentToken()
-} else if (owner && owner.agentId !== enrollment.agentId) {
-  rmSync(join(homeDataDir, 'e2e'), { recursive: true, force: true })
-}
-writeFileSync(ownerFile, JSON.stringify({ userId: enrollment.userId, server: enrollment.server, agentId: enrollment.agentId }), { mode: 0o600 })
-
-const relayTokenFile = join(homeDataDir, 'relay-token')
-writeFileSync(relayTokenFile, `${String(enrollment.relayToken).trim()}\n`, { mode: 0o600 })
+// No account: the agent proves a key of its own to the relay (circle-gateway relay-key.ts).
+const relayUrl = process.env.CIRCLE_RELAY_URL?.trim() || 'wss://circulus.top/v2/agent'
+const relayPublicUrl = process.env.CIRCLE_RELAY_PUBLIC_URL?.trim() || new URL(relayUrl.replace(/^ws/, 'http')).origin
 
 async function pickPort(preferred) {
   const check = port =>
@@ -179,7 +155,7 @@ function updateStatus(patch) {
   } catch {
     // ignore
   }
-  const next = { ...prev, ...patch, pid: process.pid, agentId: enrollment.agentId, updatedAt: Date.now() }
+  const next = { ...prev, ...patch, pid: process.pid, updatedAt: Date.now() }
   writeFileSync(statusFile, JSON.stringify(next, null, 2), { mode: 0o600 })
 }
 
@@ -261,9 +237,11 @@ spawnService(
     GATEWAY_AGENT_HOST: '127.0.0.1',
     GATEWAY_AGENT_PORT: String(gatewayAgentPort),
     GATEWAY_AGENT_TOKEN_FILE: agentTokenFile,
-    CIRCLE_RELAY_URL: String(enrollment.relayUrl),
-    CIRCLE_RELAY_PUBLIC_URL: String(enrollment.relayPublicUrl),
-    CIRCLE_RELAY_TOKEN_FILE: relayTokenFile,
+    CIRCLE_RELAY_URL: relayUrl,
+    CIRCLE_RELAY_PUBLIC_URL: relayPublicUrl,
+    // An account's credential, inherited from anywhere, would change which agent this is.
+    CIRCLE_RELAY_TOKEN: '',
+    CIRCLE_RELAY_TOKEN_FILE: '',
     CIRCLE_PAIRING: 'always',
     ...(hasBrowser ? { CIRCLE_BROWSER_ADMIN_SOCKET: browserAdminSock } : {}),
   },
@@ -274,7 +252,7 @@ spawnService(
       updateStatus({ state: 'ready', hasPairingCode: true })
     }
     if (line.includes('connected to the relay as ')) {
-      updateStatus({ relayConnected: true })
+      updateStatus({ relayConnected: true, agentId: line.match(/relay as (\S+?);/)?.[1] })
     }
   },
 )
