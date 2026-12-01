@@ -24,6 +24,6 @@
   },
   "scripts": {
     "build": "true",
-    "test": "true"
+    "test": "node --test \"test/*.test.js\""
   }
 }
