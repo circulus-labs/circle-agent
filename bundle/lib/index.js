@@ -1,45 +1,32 @@
 // Circle's own dsh plugin, loaded by the `circle-permissions` row in ../cordis.patch.yml.
 //
-// In container mode, the container is the outer sandbox and the session runs in dsh's Auto preset.
-// In native desktop mode (`CIRCLE_WORKSPACE_LOCK=1`), `workspace-guard.js` prepends a deterministic
-// `tools/pre-execute` gate ahead of Auto so the agent is confined to `~/.circle/workspace`, Circle's
-// own state directories under `~/.circle` are off-limits, and any access to external host files
-// surfaces an approval card to the user.
-import { createWorkspaceGuard } from './workspace-guard.js'
+// In a container, the container is the sandbox and the session runs in dsh's Auto preset. Natively
+// on a Mac (CIRCLE_WORKSPACE_LOCK=1) there is no container: workspace-lock.js confines the session
+// to ~/.circle/workspace, with Auto review still rating what happens inside.
+import { installWorkspaceLock, LOCK_PROMPT } from './workspace-lock.js'
+
+const locked = process.env.CIRCLE_WORKSPACE_LOCK === '1'
 
 export const name = 'circle-permissions'
-export const inject = ['agents', 'permissionPresets']
+export const inject = ['agents', 'permissionPresets', ...(locked ? ['subprocess', 'fs', 'workingDirectory', 'systemPrompt', 'tools'] : [])]
 
 const AUTO = 'auto'
 
 export function apply(ctx) {
   const logger = ctx.logger?.('circle-permissions')
-  const lockWorkspace = process.env.CIRCLE_WORKSPACE_LOCK === '1'
-  const evaluateWorkspace = lockWorkspace
-    ? createWorkspaceGuard({
-        ...(process.env.CIRCLE_WORKSPACE ? { workspaceRoot: process.env.CIRCLE_WORKSPACE } : {}),
-        ...(process.env.CIRCLE_STATE_DIR ? { stateRoot: process.env.CIRCLE_STATE_DIR } : {}),
-      })
-    : null
-
-  let removeGate
-  const installWorkspaceGate = () => {
-    if (!evaluateWorkspace) return
-    removeGate?.()
-    removeGate = ctx.on(
-      'tools/pre-execute',
-      async (exec, next) => {
-        const verdict = evaluateWorkspace(exec)
-        if (verdict) return verdict
-        return next()
-      },
-      { prepend: true },
-    )
+  let lock
+  if (locked) {
+    lock = installWorkspaceLock(ctx, {
+      workspaceRoot: process.env.CIRCLE_WORKSPACE,
+      stateRoot: process.env.CIRCLE_STATE_DIR,
+      runtimeRoot: process.env.CIRCLE_HOME,
+    })
+    ctx.effect(() => () => lock.dispose(), 'circle workspace lock')
+    ctx.systemPrompt.section({ name: 'circle:workspace-lock', order: 900, text: LOCK_PROMPT })
   }
-  installWorkspaceGate()
 
   const pin = agent => {
-    installWorkspaceGate()
+    lock?.outermost()
     const session = agent.session
     if ((session.header.delegationDepth ?? 0) > 0) return
     if (ctx.permissionPresets.current(session) === AUTO) return

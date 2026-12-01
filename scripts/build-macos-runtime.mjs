@@ -8,7 +8,8 @@
 //     within `agent-runtime`, so the bundle works anywhere Circle.app is placed)
 //   - @circle/agent-host, @circle/browserd, @circle/gateway (home), @circle/dsh-bundle, models.json
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -32,6 +33,13 @@ if (!existsSync(nodeTar)) {
   const url = `https://nodejs.org/dist/${NODE_DIST_VERSION}/node-${NODE_DIST_VERSION}-${arch}.tar.gz`
   console.log(`[build-macos-runtime] downloading standalone Node ${NODE_DIST_VERSION} (${arch})...`)
   execFileSync('curl', ['-fsSL', url, '-o', nodeTar], { env, stdio: 'inherit' })
+}
+// The archive, cached or new, has to be the one nodejs.org published.
+const sums = execFileSync('curl', ['-fsSL', `https://nodejs.org/dist/${NODE_DIST_VERSION}/SHASUMS256.txt`], { env, encoding: 'utf8' })
+const published = sums.split('\n').find(l => l.endsWith(`  node-${NODE_DIST_VERSION}-${arch}.tar.gz`))?.split(' ')[0]
+if (!published || createHash('sha256').update(readFileSync(nodeTar)).digest('hex') !== published) {
+  rmSync(nodeTar, { force: true })
+  throw new Error(`${nodeTar} does not match nodejs.org's checksum; deleted it, run again`)
 }
 execFileSync('tar', ['-xzf', nodeTar, '-C', join(outDir, 'bin'), '--strip-components=2', `node-${NODE_DIST_VERSION}-${arch}/bin/node`], { env, stdio: 'inherit' })
 const bundledNode = join(outDir, 'bin', 'node')
@@ -139,3 +147,15 @@ const modelsJson = execFileSync(
 )
 writeFileSync(join(outDir, 'models.json'), modelsJson)
 console.log(`[build-macos-runtime] done! Exported models.json (${Math.round(modelsJson.length / 1024)} KB)`)
+
+// 6. What pnpm deploy leaves behind: copies of its own output path, and links to the workspace
+//    package itself that point outside the bundle (a dangling link fails code signing).
+for (const part of ['host', 'browserd', 'home']) rmSync(join(outDir, part, 'dist-macos'), { recursive: true, force: true })
+const realOut = realpathSync(outDir)
+// find, because it does not walk through the links it lists.
+for (const path of execFileSync('/usr/bin/find', [outDir, '-type', 'l', '-print0'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean)) {
+  // Resolvable here is not enough: what it points to has to ship too.
+  if (existsSync(path) && realpathSync(path).startsWith(realOut + '/')) continue
+  console.log(`[build-macos-runtime] removing link out of the bundle: ${path.slice(outDir.length + 1)}`)
+  unlinkSync(path)
+}

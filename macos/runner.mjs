@@ -7,9 +7,9 @@
 //     and agent-host (`dsh --profile circle`)
 //   - writes `~/.circle/run/latest-pairing-code` (mode 600) so the Tauri desktop shell can
 //     complete end-to-end Noise IK pairing automatically after account sign-in.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -44,6 +44,7 @@ function ensureDir(path, mode) {
 
 ensureDir(stateDir, 0o700)
 ensureDir(workspaceDir, 0o755)
+ensureDir(join(workspaceDir, '.tmp'), 0o700)
 ensureDir(homeDataDir, 0o700)
 ensureDir(browserDir, 0o700)
 ensureDir(secretsDir, 0o700)
@@ -55,12 +56,16 @@ ensureDir(runDir, 0o700)
 const pidFile = join(runDir, 'runner.pid')
 if (existsSync(pidFile)) {
   const oldPid = Number(readFileSync(pidFile, 'utf8').trim())
-  if (oldPid > 0 && oldPid !== process.pid) {
+  // The number may belong to some other program by now: only ever stop a runner.
+  const commandOf = pid => spawnSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout ?? ''
+  const isRunner = () => oldPid > 1 && oldPid !== process.pid && commandOf(oldPid).includes('macos/runner.mjs')
+  if (isRunner()) {
     try {
       process.kill(oldPid, 'SIGTERM')
     } catch {
       // already gone
     }
+    for (let i = 0; i < 50 && isRunner(); i++) await new Promise(r => setTimeout(r, 100))
   }
 }
 writeFileSync(pidFile, `${process.pid}\n`, { mode: 0o600 })
@@ -68,19 +73,21 @@ writeFileSync(pidFile, `${process.pid}\n`, { mode: 0o600 })
 // Link the bundled circle profile into ~/.circle/dsh/profiles/circle.
 const profileLink = join(dshHome, 'profiles', 'circle')
 const bundledProfile = join(runtimeDir, 'dsh-home', 'profiles', 'circle')
-try {
+function linkProfile() {
   rmSync(profileLink, { recursive: true, force: true })
-} catch {
-  // ignore
+  // A copy: dsh writes into its profile, and the app bundle is signed and may be read-only.
+  cpSync(bundledProfile, profileLink, { recursive: true, verbatimSymlinks: true })
 }
-symlinkSync(bundledProfile, profileLink)
+linkProfile()
 
 // Ensure local agent-to-home bearer token exists.
 const agentTokenFile = join(homeDataDir, 'agent-token')
-if (!existsSync(agentTokenFile) || !readFileSync(agentTokenFile, 'utf8').trim()) {
+function ensureAgentToken() {
+  if (existsSync(agentTokenFile) && readFileSync(agentTokenFile, 'utf8').trim()) return
   const tok = `cat_${randomBytes(32).toString('base64url')}`
   writeFileSync(agentTokenFile, `${tok}\n`, { mode: 0o600 })
 }
+ensureAgentToken()
 
 // Read account enrollment config written by the desktop client after login.
 const enrollmentFile = join(stateDir, 'agent-enrollment.json')
@@ -89,6 +96,24 @@ if (!existsSync(enrollmentFile)) {
   process.exit(1)
 }
 const enrollment = JSON.parse(readFileSync(enrollmentFile, 'utf8'))
+// Whose conversations, device list and model keys are in home/ and dsh/. Another account on this
+// Mac starts empty (the old data is set aside, not deleted); the same account with a new agent
+// slot keeps everything but its pairings, which name the old slot.
+const ownerFile = join(stateDir, 'owner.json')
+const owner = existsSync(ownerFile) ? JSON.parse(readFileSync(ownerFile, 'utf8')) : undefined
+if (owner && (owner.userId !== enrollment.userId || (owner.server ?? '') !== (enrollment.server ?? ''))) {
+  const aside = join(stateDir, 'previous-accounts', `${owner.userId}-${Date.now()}`)
+  ensureDir(aside, 0o700)
+  for (const name of ['home', 'dsh', 'browser', 'secrets', 'agents', 'settings.json'])
+    if (existsSync(join(stateDir, name))) renameSync(join(stateDir, name), join(aside, name))
+  for (const dir of [homeDataDir, browserDir, secretsDir, dshAgentsHome, join(dshHome, 'profiles')]) ensureDir(dir, 0o700)
+  linkProfile()
+  ensureAgentToken()
+} else if (owner && owner.agentId !== enrollment.agentId) {
+  rmSync(join(homeDataDir, 'e2e'), { recursive: true, force: true })
+}
+writeFileSync(ownerFile, JSON.stringify({ userId: enrollment.userId, server: enrollment.server, agentId: enrollment.agentId }), { mode: 0o600 })
+
 const relayTokenFile = join(homeDataDir, 'relay-token')
 writeFileSync(relayTokenFile, `${String(enrollment.relayToken).trim()}\n`, { mode: 0o600 })
 
@@ -139,11 +164,9 @@ for (const sock of [browserSock, browserAdminSock]) {
 
 const pairCodeFile = join(runDir, 'latest-pairing-code')
 const statusFile = join(runDir, 'status.json')
-try {
-  unlinkSync(pairCodeFile)
-} catch {
-  // ignore
-}
+// Both are this run's: an old "connected" must not pass for a new one.
+rmSync(pairCodeFile, { force: true })
+rmSync(statusFile, { force: true })
 
 const basePath = `${dirname(nodeBin)}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`
 const children = []
@@ -162,7 +185,10 @@ function updateStatus(patch) {
 
 updateStatus({ state: 'starting', workspace: workspaceDir })
 
-function spawnService(label, scriptPath, extraEnv, onLine) {
+const RESTART_MS = [1000, 2000, 5000, 15000, 30000]
+
+function spawnService(label, scriptPath, extraEnv, onLine, attempt = 0) {
+  const startedAt = Date.now()
   const child = spawn(nodeBin, [scriptPath], {
     cwd: workspaceDir,
     env: {
@@ -196,10 +222,13 @@ function spawnService(label, scriptPath, extraEnv, onLine) {
     if (!text.includes('circle://pair?')) process.stderr.write(`[${label}] ${text}`)
   })
   child.on('exit', code => {
-    if (!stopping) {
-      process.stderr.write(`[runner] ${label} exited (${code}); shutting down\n`)
-      shutdown(1)
-    }
+    children.splice(children.indexOf(child), 1)
+    if (stopping) return
+    // One that had been running for a while starts over from the shortest wait.
+    const next = Date.now() - startedAt > 60_000 ? 0 : attempt
+    const wait = RESTART_MS[Math.min(next, RESTART_MS.length - 1)]
+    process.stderr.write(`[runner] ${label} exited (${code}); starting it again in ${wait / 1000}s\n`)
+    setTimeout(() => !stopping && spawnService(label, scriptPath, extraEnv, onLine, next + 1), wait)
   })
   return child
 }
@@ -244,16 +273,17 @@ spawnService(
       writeFileSync(pairCodeFile, `${m[0]}\n`, { mode: 0o600 })
       updateStatus({ state: 'ready', hasPairingCode: true })
     }
-    if (line.includes('connected as a') || line.includes('connected as ag_')) {
+    if (line.includes('connected to the relay as ')) {
       updateStatus({ relayConnected: true })
     }
   },
 )
 
 // 3. Agent-host + dsh runtime (locked to ~/.circle/workspace with external-file approval cards).
-const dshEntry = join(runtimeDir, 'dsh-cli', 'node_modules', '@deepseek-ai', 'dsh', 'bin', 'dsh.mjs')
-const dshBinFallback = join(runtimeDir, 'dsh-cli', 'node_modules', '.bin', 'dsh')
-const runtimeCmd = existsSync(dshEntry) ? `${nodeBin} ${dshEntry} --profile circle` : `${dshBinFallback} --profile circle`
+const dshPackage = join(runtimeDir, 'dsh-cli', 'node_modules', '@deepseek-ai', 'dsh')
+const dshEntry = join(dshPackage, JSON.parse(readFileSync(join(dshPackage, 'package.json'), 'utf8')).bin.dsh)
+// JSON, because the app may live in a folder with spaces in its name.
+const runtimeCmd = JSON.stringify([nodeBin, dshEntry, '--profile', 'circle'])
 
 spawnService(
   'agent-host',
@@ -263,6 +293,8 @@ spawnService(
     DSH_AGENTS_HOME: dshAgentsHome,
     CIRCLE_SETTINGS_FILE: join(stateDir, 'settings.json'),
     CIRCLE_WORKSPACE_LOCK: '1',
+    // The model's commands may write only in the workspace, temp files included.
+    TMPDIR: join(workspaceDir, '.tmp'),
     CIRCLE_GATEWAY_URL: `ws://127.0.0.1:${gatewayAgentPort}/v1/agent`,
     CIRCLE_AGENT_TOKEN_FILE: agentTokenFile,
     CIRCLE_AGENT_HOST: '127.0.0.1',

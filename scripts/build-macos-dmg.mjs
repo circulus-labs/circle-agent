@@ -7,6 +7,7 @@
 //   4. Ad-hoc signs `Circle.app` and packages a drag-to-Applications `.dmg` via `hdiutil`.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -16,11 +17,11 @@ const distRoot = join(agentRepo, 'dist-macos')
 const runtimeDir = join(distRoot, 'agent-runtime')
 const env = {
   ...process.env,
-  PATH: `/usr/bin:/Users/lawrence/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin:${process.env.PATH ?? ''}`,
+  PATH: `/usr/bin:${homedir()}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin:${process.env.PATH ?? ''}`,
 }
 
-// 1. Build standalone macOS agent runtime if not already built (or if --rebuild-runtime passed).
-if (!existsSync(join(runtimeDir, 'models.json')) || process.argv.includes('--rebuild-runtime')) {
+// 1. Build the standalone runtime. Reusing an old one would ship old code, so only on request.
+if (!existsSync(join(runtimeDir, 'models.json')) || !process.argv.includes('--reuse-runtime')) {
   execFileSync(process.execPath, [join(agentRepo, 'scripts', 'build-macos-runtime.mjs'), runtimeDir], {
     env,
     stdio: 'inherit',
@@ -55,12 +56,17 @@ execFileSync('ditto', [runtimeDir, join(stagedApp, 'Contents', 'Resources', 'age
   stdio: 'inherit',
 })
 
+// The lock must hold in exactly what is being shipped.
+execFileSync(process.execPath, [join(agentRepo, 'scripts', 'check-workspace-lock.mjs'), join(stagedApp, 'Contents', 'Resources', 'agent-runtime')], { env, stdio: 'inherit' })
+
 // Ad-hoc sign bundled node & main app bundle so macOS Apple Silicon launches cleanly.
 execFileSync('codesign', ['--force', '--sign', '-', join(stagedApp, 'Contents', 'Resources', 'agent-runtime', 'bin', 'node')], {
   env,
   stdio: 'inherit',
 })
 execFileSync('codesign', ['--force', '--sign', '-', stagedApp], { env, stdio: 'inherit' })
+
+execFileSync('codesign', ['--verify', '--deep', '--strict', stagedApp], { env, stdio: 'inherit' })
 
 symlinkSync('/Applications', join(stageDir, 'Applications'))
 
