@@ -35,3 +35,7 @@ node scripts/check-workspace-lock.mjs
 pnpm macos:runtime   # 仅组装 dist-macos/agent-runtime
 pnpm macos:dmg       # 构建完整一体化安装包 dist-macos/Circle_0.1.0_macos_arm64.dmg
 ```
+
+## 不休眠
+
+agent 运行时，runner 会起 `caffeinate -s`：接着电源时 Mac 不会自己睡着，手机随时能连上。合上笔记本的盖子仍然会睡（除非接着电源和外接显示器）；Mac mini 这类没有盖子的机器可以一直开着。不想要这个行为，设 `CIRCLE_KEEP_AWAKE=0`。
