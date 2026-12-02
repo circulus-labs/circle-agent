@@ -124,7 +124,19 @@ function findMacBrowserExecutable() {
   return candidates.find(p => existsSync(p))
 }
 
-const clientPort = await pickPort(Number(process.env.GATEWAY_CLIENT_PORT ?? 18080))
+// The Mac app connects to the home server's loopback entry directly and keeps its address, so
+// the port should stay the same from one start to the next.
+const clientPortFile = join(homeDataDir, 'client-port')
+const savedClientPort = (() => {
+  try {
+    return Number(readFileSync(clientPortFile, 'utf8').trim()) || undefined
+  } catch {
+    return undefined
+  }
+})()
+const clientPort = await pickPort(Number(process.env.GATEWAY_CLIENT_PORT ?? savedClientPort ?? 18080))
+mkdirSync(homeDataDir, { recursive: true, mode: 0o700 })
+writeFileSync(clientPortFile, `${clientPort}\n`, { mode: 0o600 })
 const gatewayAgentPort = await pickPort(Number(process.env.GATEWAY_AGENT_PORT ?? 18081))
 const agentHostPort = await pickPort(Number(process.env.CIRCLE_AGENT_PORT ?? 18787))
 
@@ -250,6 +262,10 @@ spawnService(
     if (m) {
       writeFileSync(pairCodeFile, `${m[0]}\n`, { mode: 0o600 })
       updateStatus({ state: 'ready', hasPairingCode: true })
+    }
+    // The loopback entry is up: the Mac app pairs and talks here, without the relay.
+    if (line.includes('client entry http://')) {
+      updateStatus({ clientUrl: `http://127.0.0.1:${clientPort}` })
     }
     if (line.includes('connected to the relay as ')) {
       updateStatus({ relayConnected: true, agentId: line.match(/relay as (\S+?);/)?.[1] })
