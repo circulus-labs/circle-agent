@@ -1,0 +1,41 @@
+# Circle's agent on a Linux machine, with or without a screen: one container, connected out to the
+# open relay (circulus.top by default). No account, no inbound port. Phones pair by scanning the QR
+# code the agent prints:
+#
+#   cp config.example.json config/config.json    # model and key; the key leaves the file once read
+#   docker compose up -d
+#   docker compose logs agent                     # the first pairing code, as text and QR code
+#   docker compose exec agent circle-pair         # another one, for the next phone
+#
+# The container is the sandbox: the model's tools see /workspace and the container, nothing of the
+# host. See README.md in this directory.
+name: circle
+
+services:
+  agent:
+    image: ${CIRCLE_AGENT_IMAGE:-ghcr.io/circulus-labs/circle-agent:dev}
+    restart: unless-stopped
+    init: false
+    environment:
+      TZ: ${TZ:-Asia/Singapore}
+      CIRCLE_MODEL: ${CIRCLE_MODEL:-openai/gpt-6-luna}
+      # The relay's agent entry. Without a relay credential the agent proves a key of its own.
+      CIRCLE_RELAY_URL: ${CIRCLE_RELAY_URL:-wss://circulus.top/v2/agent}
+      GATEWAY_CONFIG_FILE: /run/circle-config/config.json
+      CIRCLE_AGENT_HOST: 127.0.0.1   # /healthz for the image's healthcheck only
+    volumes:
+      - agent-data:/data
+      - agent-workspace:/workspace
+      - agent-keys:/keys   # seals the stored logins; do not back it up together with agent-data
+      - ./config:/run/circle-config
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: ${CIRCLE_AGENT_MEMORY:-2g}
+
+volumes:
+  agent-data:
+  agent-workspace:
+  agent-keys:

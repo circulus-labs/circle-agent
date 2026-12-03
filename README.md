@@ -6,6 +6,10 @@ Circle 的 agent 镜像：每个用户一个容器，容器里跑 [dsh（DeepSee
 
 ## 部署和运行
 
+- **Mac**：装 dmg，见 [macos/README.md](macos/README.md)。
+- **Linux 服务器（没有显示器）**：一个 docker 容器，手机扫日志里的二维码连上来，见 [linux/README.md](linux/README.md)。
+- **CI**：`.github/workflows/build-agent.yml` 构建 Linux 镜像（amd64 + arm64，推到 `ghcr.io/circulus-labs/circle-agent`）和 Mac 的 dmg。需要仓库密钥 `CIRCLE_REPOS_READ_TOKEN`（能读 circle-gateway、circle-plugins、circle-client）。
+
 完整步骤（启动、配对、更新、备份、排错）在 **[circle-gateway 的 README](../circle-gateway/README.md#部署和运行)**。这个仓库负责其中构建镜像和检查隔离两步。
 
 旁边要有 [circle-plugins](../circle-plugins) 和 [circle-gateway](../circle-gateway)（镜像从它们取插件和 home 的代码），三个仓库用同一个分支（`main` 是发布过的版本，`dev` 是开发中的）：
@@ -59,6 +63,8 @@ cd ../circle-gateway && docker compose -f compose.e2e.yaml up -d --build
 | `host/` | `@circle/agent-host`：持有 dsh 子进程，把 stdio JSON-RPC 转成带鉴权的 WebSocket；`probe` 是模拟网关的调试客户端 |
 | `browserd/` | 浏览器和网站密钥，以 `circle` 用户运行；移植自 DS Bot（Apache-2.0，见 `LICENSE.DS-Bot`） |
 | `scripts/entrypoint.sh` | 容器入口：设好归属，链接 profile，降权启动 home、browserd 和 agent-host |
+| `linux/` | Linux 服务器上的 compose 和配置样例 |
+| `scripts/circle-pair` | 容器里生成新的配对码和二维码：`docker compose exec agent circle-pair` |
 | `scripts/check-isolation.sh` | 在运行中的容器里检查模型的工具读不到、也换不掉密钥和身份 |
 | `docker/` | 早先的 dsh + DS Bot 原型容器，只作参考（见文末） |
 

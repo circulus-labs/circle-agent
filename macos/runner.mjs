@@ -332,3 +332,14 @@ if (parentPid > 0) {
     }
   }, 2000).unref()
 }
+
+// Keep the Mac awake while the agent runs, so phones can reach it and background work goes on:
+// `caffeinate -s` stops idle sleep, on mains power only, so a laptop on battery still sleeps as
+// usual. Nothing keeps a laptop awake with the lid closed (unless it runs in clamshell mode with an
+// external display); a Mac mini has no lid and simply stays up. `-w` ends it with this runner.
+// CIRCLE_KEEP_AWAKE=0 turns it off.
+if (process.platform === 'darwin' && process.env.CIRCLE_KEEP_AWAKE !== '0' && existsSync('/usr/bin/caffeinate')) {
+  const awake = spawn('/usr/bin/caffeinate', ['-s', '-w', String(process.pid)], { stdio: 'ignore' })
+  awake.on('error', error => console.error(`[runner] caffeinate: ${error.message}`))
+  awake.unref()
+}

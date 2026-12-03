@@ -1,0 +1,13 @@
+#!/bin/sh
+# A one-time pairing code for a phone, as a QR code in the terminal (servers with no screen):
+#   docker compose exec agent circle-pair
+# Asks the home server already running in this container; see circle-gateway's "pairing-code".
+set -eu
+export GATEWAY_DATA_DIR="${GATEWAY_DATA_DIR:-/data/circle-home}"
+export GATEWAY_CLIENT_HOST=127.0.0.1 GATEWAY_CLIENT_PORT="${GATEWAY_CLIENT_PORT:-8080}"
+bin="${CIRCLE_HOME:-/opt/circle}/home/dist/bin.js"
+# The home server's store belongs to "circle": write the setup code as that user.
+if [ "$(id -u)" = 0 ] && id circle >/dev/null 2>&1; then
+  exec setpriv --reuid=circle --regid=circle --init-groups -- env HOME="$GATEWAY_DATA_DIR" node "$bin" pairing-code
+fi
+exec node "$bin" pairing-code
