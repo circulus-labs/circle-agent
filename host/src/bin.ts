@@ -37,7 +37,9 @@ try {
   // Running from an unusual layout; the version is informational only.
 }
 
-const command = (env.CIRCLE_RUNTIME_COMMAND ?? 'dsh --profile circle').split(' ').filter(Boolean)
+// A JSON array when the path may contain spaces (the macOS app), else words.
+const runtimeCommand = env.CIRCLE_RUNTIME_COMMAND ?? 'dsh --profile circle'
+const command: string[] = runtimeCommand.startsWith('[') ? JSON.parse(runtimeCommand) : runtimeCommand.split(' ').filter(Boolean)
 const host = new AgentHost({
   command,
   cwd: env.CIRCLE_WORKSPACE ?? process.cwd(),

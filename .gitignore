@@ -4,4 +4,7 @@ dist/
 .env
 .data/
 coverage/
+dist-macos/
 .DS_Store
+linux/config/*
+!linux/config/.gitkeep

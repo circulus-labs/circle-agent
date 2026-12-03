@@ -91,6 +91,7 @@ COPY --from=host-build --chown=node:node /out/host /opt/circle/host
 COPY --from=home-build --chown=node:node /out/home /opt/circle/home
 COPY --from=host-build --chown=root:root /out/browserd /opt/circle/browserd
 COPY --chmod=755 scripts/entrypoint.sh /opt/circle/entrypoint.sh
+COPY --chmod=755 scripts/circle-pair /usr/local/bin/circle-pair
 COPY scripts/export-models.mjs /opt/circle/export-models.mjs
 
 # browserd's key for the credentials at rest: a volume of its own, apart from /data (compose files).
