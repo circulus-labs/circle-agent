@@ -118,7 +118,8 @@ function unseal(key, { sealed, ...rest }) {
   return { ...rest, ...JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8')) }
 }
 
-/** What anyone but the value's own field may see about a record. */
+/** What anyone but the value's own field may see about a record. Nothing of the password, not even
+ * its length or last characters (devices show the same dots for every saved password). */
 function publicInfo(record) {
   return {
     id: record.id,
@@ -127,7 +128,6 @@ function publicInfo(record) {
     username: record.username ?? '',
     hasPassword: Boolean(record.password),
     hasTotp: Boolean(record.totpSeed),
-    hint: record.password && record.password.length >= 8 ? `••••${record.password.slice(-2)}` : record.password ? '••••' : '',
     policy: record.policy ?? 'auto',
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,

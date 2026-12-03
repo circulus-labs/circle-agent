@@ -145,6 +145,10 @@ test('new credentials get a free handle from their name or site', () => {
   assert.equal(store.list({ temporary: true }).length, 3)
   assert.equal(store.get('example-com').policy, 'auto')
   assert.throws(() => store.create({ ...input, policy: 'never' }), /policy/)
+  // Devices see nothing of a password: not its last characters, not its length.
+  const shown = store.create({ origins: ['https://example.org'], password: 'made-up-pw-endsQZ' })
+  assert.equal(shown.hint, undefined)
+  assert.ok(!JSON.stringify(store.list()).includes('QZ'))
 })
 
 test('credentials are managed on the admin socket only, and the agent sees handles', { skip }, async () => {
