@@ -11,6 +11,7 @@ import { after, before, test } from 'node:test'
 import { createDaemon } from '../lib/daemon.js'
 import { clearProfileLock, openBrowser } from '../lib/session.js'
 import { originMatches, parseOriginPattern, SecretStore, suggestId, totp } from '../lib/secrets.js'
+import { InputError, parseInput } from '../lib/takeover.js'
 
 const CHROME = process.env.CIRCLE_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const PASSWORD = 'made-up-pw-48151623'
@@ -81,6 +82,15 @@ before(async () => {
       if (req.url === '/assignment') return res.end(page('Assignment', `<form method="post" action="/publish"><label>Username <input name="u"></label><label>Password <input name="p" type="password"></label><button type="submit">Submit assignment</button></form>`))
       if (req.url === '/elsewhere') return res.end(page('Elsewhere', `<form method="post" action="https://example.com/x"><label>Username <input name="u"></label><label>Password <input name="p" type="password"></label><button type="submit">Submit</button></form>`))
       if (req.url === '/comment') return res.end(page('Comment', `<form method="post" action="/publish"><label>Username <input name="u"></label><label>Password <input name="p" type="password"></label><label>Text <textarea name="t"></textarea></label><button type="submit">Submit</button></form>`))
+      if (req.url === '/takeover') {
+        return res.end(
+          page(
+            'Takeover',
+            `<button style="position:fixed;left:0;top:0;width:200px;height:100px" onclick="document.getElementById('o').textContent='clicked '+(++window.n||(window.n=1))">Go</button>` +
+              `<input id="c" style="position:fixed;left:0;top:200px;width:300px;height:40px" oninput="document.getElementById('o').textContent=this.value"><p id="o" style="position:fixed;top:300px">none</p>`,
+          ),
+        )
+      }
       if (req.url === '/echo') {
         return res.end(page('Echo', `<label>Code <input id="c" oninput="document.getElementById('o').textContent=this.value"></label><p id="o"></p>`))
       }
@@ -374,4 +384,68 @@ test('stored values are sealed, bound to their sites and policy, and open only w
   assert.deepEqual(new SecretStore(file, { keyFile }).list(), [])
   assert.ok(!readFileSync(file, 'utf8').includes(secret.password))
   rmSync(base, { recursive: true, force: true })
+})
+
+test('a device input is checked before it reaches the page', () => {
+  assert.deepEqual(parseInput({ type: 'mouse', action: 'down', x: 0.5, y: 2, button: 'other', clickCount: 9 }), { type: 'mouse', action: 'down', x: 0.5, y: 1, button: 'left', clickCount: 3 })
+  assert.deepEqual(parseInput({ type: 'mouse', action: 'wheel', x: 0, y: 0, dy: 99999 }), { type: 'mouse', action: 'wheel', x: 0, y: 0, dx: 0, dy: 3000 })
+  assert.deepEqual(parseInput({ type: 'key', action: 'press', key: 'a', modifiers: ['ControlOrMeta', 'Evil'] }), { type: 'key', action: 'press', key: 'a', modifiers: ['ControlOrMeta'] })
+  assert.deepEqual(parseInput({ type: 'nav', action: 'open', url: 'x.com/home' }), { type: 'nav', action: 'open', url: 'https://x.com/home' })
+  assert.throws(() => parseInput({ type: 'key', action: 'press', key: 'a' }), InputError)
+  assert.throws(() => parseInput({ type: 'key', action: 'press', key: 'F12' }), InputError)
+  assert.throws(() => parseInput({ type: 'nav', action: 'open', url: 'javascript:alert(1)' }), InputError)
+  assert.throws(() => parseInput({ type: 'nav', action: 'open', url: 'file:///etc/passwd' }), InputError)
+  assert.throws(() => parseInput({ type: 'text', text: '' }), InputError)
+  assert.throws(() => parseInput({ type: 'eval', code: '1' }), InputError)
+})
+
+test('the user takes the browser over from the live view; the agent waits, then gets it back', { skip }, async () => {
+  const agent = rpc(join(dir, 'agent.sock'))
+  const admin = rpc(join(dir, 'admin.sock'))
+  ok(await agent.call('open', { url: `http://127.0.0.1:${port}/takeover` }))
+  await admin.call('view.subscribe')
+  const lastControl = () => admin.events.filter(e => e.event === 'control').at(-1)?.by
+  assert.equal(lastControl(), 'agent')
+  const at = (x, y) => ({ x: x / 1280, y: y / 900 })
+  ok(await admin.call('view.input', { type: 'mouse', action: 'down', ...at(100, 50) }))
+  ok(await admin.call('view.input', { type: 'mouse', action: 'up', ...at(100, 50) }))
+  assert.equal(lastControl(), 'user')
+  // The agent can look, not act.
+  const blocked = await agent.call('click', { ref: 'e1' })
+  assert.equal(blocked.error?.code, 'user_control')
+  assert.match(blocked.error.message, /hand it back/)
+  assert.equal((await agent.call('open', { url: `http://127.0.0.1:${port}/echo` })).error?.code, 'user_control')
+  assert.match(ok(await agent.call('snapshot')).text, /clicked 1/)
+  // Typing, Chinese included, and keys.
+  ok(await admin.call('view.input', { type: 'mouse', action: 'down', ...at(100, 220) }))
+  ok(await admin.call('view.input', { type: 'mouse', action: 'up', ...at(100, 220) }))
+  ok(await admin.call('view.input', { type: 'text', text: '你好 abc' }))
+  ok(await admin.call('view.input', { type: 'key', action: 'press', key: 'Backspace' }))
+  assert.match(ok(await agent.call('snapshot')).text, /你好 ab\b/)
+  assert.equal((await admin.call('view.input', { type: 'nav', action: 'open', url: 'file:///etc/passwd' })).error?.code, 'invalid_input')
+  // Handed back: the agent acts again.
+  ok(await admin.call('view.control', { take: false }))
+  assert.equal(lastControl(), 'agent')
+  const snap = ok(await agent.call('snapshot')).text
+  assert.match(ok(await agent.call('click', { ref: refOf(snap, /button "Go"/) })).text, /clicked 2/)
+  // Closing the view also hands it back.
+  ok(await admin.call('view.input', { type: 'mouse', action: 'move', ...at(10, 10) }))
+  assert.equal(lastControl(), 'user')
+  admin.close()
+  await new Promise(r => setTimeout(r, 100))
+  assert.equal((await agent.call('status')).error, undefined)
+  assert.equal((await agent.call('scroll', { direction: 'down' })).error, undefined)
+  agent.close()
+})
+
+test('the user can open a page while no browser runs', { skip }, async () => {
+  const admin = rpc(join(dir, 'admin.sock'))
+  ok(await admin.call('browser.close'))
+  await admin.call('view.subscribe')
+  ok(await admin.call('view.input', { type: 'nav', action: 'open', url: `http://127.0.0.1:${port}/echo` }))
+  const agent = rpc(join(dir, 'agent.sock'))
+  assert.match(ok(await agent.call('status')).url, /\/echo$/)
+  ok(await admin.call('view.control', { take: false }))
+  admin.close()
+  agent.close()
 })

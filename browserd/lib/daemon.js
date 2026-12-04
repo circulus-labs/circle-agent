@@ -5,19 +5,38 @@
 //   agent socket  for @circle/dsh-browser in dsh: browser actions and credential *handles*.
 //                 No way to run page JavaScript, read cookies or read a credential's value.
 //   admin socket  for the home server only (mode 600): manage credentials, watch the browser.
-//                 `view.subscribe` turns the connection into a stream of { event } frames.
+//                 `view.subscribe` turns the connection into a stream of { event } frames; the
+//                 same connection then takes the user's input (`view.input`, `view.control`).
+//
+// The user can take the browser over from the live view (to log in past a captcha, say). While
+// they have it, the agent's page actions are refused with code `user_control`; reading the page
+// still works. Control goes back to the agent when the user hands it back, stops touching the
+// browser for a while, or closes the view.
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { ApprovalNeeded, openBrowser } from './session.js'
 import { FIELDS, SecretError, SecretStore, originMatches } from './secrets.js'
+import { applyInput, InputError, parseInput } from './takeover.js'
 
 const IDLE_MS = 15 * 60_000
 const MAX_LINE = 1024 * 1024
 /** How long the user's answer to "use this login?" stands: the token, then the grant it buys. */
 const SECRET_TOKEN_MS = 5 * 60_000
 const SECRET_GRANT_MS = 5 * 60_000
+/** The user's control lapses after this long without input from them. */
+const CONTROL_IDLE_MS = 3 * 60_000
+/** Agent methods that only read: allowed while the user has the browser. */
+const READ_ONLY = new Set(['status', 'snapshot', 'screenshot', 'secrets.list'])
+
+class UserControl extends Error {
+  constructor() {
+    super(
+      'The user is using the browser right now (they took it over in Circle\'s 浏览器 panel). Do not act on the page until they hand it back: wait, or ask them in the chat. You can still read the page with browser_snapshot.',
+    )
+  }
+}
 
 export function createDaemon({
   dir,
@@ -30,6 +49,7 @@ export function createDaemon({
   executablePath,
   uploadRoots = [],
   idleMs = IDLE_MS,
+  controlIdleMs = CONTROL_IDLE_MS,
   log = () => {},
 }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -43,6 +63,8 @@ export function createDaemon({
   let cast // { page, cdp }
   const servers = []
   const connections = new Set()
+  let control // { since, timer }: the user has the browser
+  let inputQueue = Promise.resolve()
 
   // ------------------------------------------------------------------ browser
 
@@ -124,6 +146,48 @@ export function createDaemon({
     } catch (error) {
       log(`live view failed: ${error.message}`)
     }
+  }
+
+  // ------------------------------------------------------------------ the user's control
+
+  const controlEvent = () => ({ event: 'control', by: control ? 'user' : 'agent' })
+
+  function takeControl() {
+    if (control) {
+      control.timer.refresh()
+      return
+    }
+    control = { since: Date.now(), timer: setTimeout(() => releaseControl('idle'), controlIdleMs) }
+    control.timer.unref?.()
+    log('the user took the browser over')
+    broadcast(controlEvent())
+  }
+
+  function releaseControl(reason) {
+    if (!control) return
+    clearTimeout(control.timer)
+    control = undefined
+    log(`the browser is back with the agent (${reason})`)
+    broadcast(controlEvent())
+  }
+
+  /** One input from the user's live view, in order with their others. */
+  function userInput(params) {
+    const input = parseInput(params)
+    takeControl()
+    touch()
+    const run = inputQueue.then(async () => {
+      const s = await browser()
+      let page = s.activePage()
+      if (!page) {
+        if (!(input.type === 'nav' && input.action === 'open')) throw new InputError('no page is open: type an address first')
+        await s.open(input.url)
+        return
+      }
+      await applyInput(page, input)
+    })
+    inputQueue = run.catch(() => {})
+    return run.then(() => ({ ok: true }))
   }
 
   // ------------------------------------------------------------------ methods
@@ -228,6 +292,14 @@ export function createDaemon({
       await closeBrowser('closed by the user')
       return { closed: true }
     },
+    /** The user's mouse, keys, typing or navigation from the live view; takes control. */
+    'view.input': userInput,
+    /** `take: true` holds the browser for the user; `false` hands it back to the agent. */
+    'view.control': async p => {
+      if (p.take === true) takeControl()
+      else releaseControl('handed back')
+      return { by: control ? 'user' : 'agent' }
+    },
   }
 
   // ------------------------------------------------------------------ sockets
@@ -242,7 +314,10 @@ export function createDaemon({
       socket.setEncoding('utf8')
       socket.on('error', () => {})
       socket.on('close', () => {
-        if (viewers.delete(socket) && viewers.size === 0) void stopCast()
+        if (viewers.delete(socket) && viewers.size === 0) {
+          void stopCast()
+          releaseControl('nobody is watching')
+        }
       })
       socket.on('data', chunk => {
         buffer += chunk
@@ -266,12 +341,25 @@ export function createDaemon({
       if (admin && request.method === 'view.subscribe') {
         viewers.add(socket)
         reply({ result: { subscribed: true } })
+        socket.write(`${JSON.stringify(controlEvent())}\n`)
         if (session) void recast().then(() => cast || broadcast({ event: 'idle' }))
         else socket.write(`${JSON.stringify({ event: 'idle' })}\n`)
         return
       }
       const method = methods[request.method]
       if (!method) return reply({ error: { code: 'unknown_method', message: `unknown method ${request.method}` } })
+      // The user's input runs at once, not behind the agent's actions.
+      if (admin && request.method.startsWith('view.')) {
+        try {
+          return reply({ result: await method(typeof request.params === 'object' && request.params !== null ? request.params : {}) })
+        } catch (error) {
+          const code = error instanceof InputError ? 'invalid_input' : 'failed'
+          return reply({ error: { code, message: redact(String(error?.message ?? error)).slice(0, 500) } })
+        }
+      }
+      if (!admin && control && !READ_ONLY.has(request.method) && !(request.method === 'tabs' && !['select', 'close'].includes(request.params?.action))) {
+        return reply({ error: { code: 'user_control', message: new UserControl().message } })
+      }
       try {
         const params = typeof request.params === 'object' && request.params !== null ? request.params : {}
         const result = await (admin && request.method.startsWith('secrets.') ? method(params) : serial(() => method(params)))
@@ -301,6 +389,7 @@ export function createDaemon({
     },
     async stop() {
       clearTimeout(idleTimer)
+      releaseControl('stopping')
       for (const socket of connections) socket.destroy()
       viewers.clear()
       await closeBrowser('stopping')
