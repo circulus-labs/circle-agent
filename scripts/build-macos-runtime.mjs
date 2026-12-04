@@ -56,7 +56,7 @@ execFileSync('pnpm', ['--dir', gatewayRepo, '--filter', '@circle/gateway', 'depl
 
 cpSync(join(agentRepo, 'bundle'), join(outDir, 'bundle'), { recursive: true })
 cpSync(join(agentRepo, 'macos'), join(outDir, 'macos'), { recursive: true })
-for (const plug of ['gmail', 'reminders', 'papers', 'browser']) {
+for (const plug of ['gmail', 'reminders', 'papers', 'feeds', 'browser']) {
   cpSync(join(pluginsRepo, 'packages', plug), join(outDir, 'plugins', plug), { recursive: true })
 }
 
@@ -102,6 +102,7 @@ const tarballs = [
   packIntoPacks(join(pluginsRepo, 'packages', 'gmail')),
   packIntoPacks(join(pluginsRepo, 'packages', 'reminders')),
   packIntoPacks(join(pluginsRepo, 'packages', 'papers')),
+  packIntoPacks(join(pluginsRepo, 'packages', 'feeds')),
   packIntoPacks(join(pluginsRepo, 'packages', 'browser')),
 ]
 
