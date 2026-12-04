@@ -1,5 +1,5 @@
 // "我的 Chrome" end to end, minus the Circle app and home in the middle: a real Chrome with
-// Circle's extension (circle-client/chrome-extension), its native host (a test stand-in that goes
+// Circle's extension (the circle-chrome repo), its native host (a test stand-in that goes
 // straight to browserd's admin socket), and browserd driving the Circle window through it.
 // Needs Google Chrome (CIRCLE_TEST_CHROME) and the extension checkout next to this repo
 // (CIRCLE_TEST_EXTENSION).
@@ -16,7 +16,7 @@ import { createDaemon } from '../lib/daemon.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const CHROME = process.env.CIRCLE_TEST_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const EXTENSION = resolve(process.env.CIRCLE_TEST_EXTENSION ?? join(here, '../../../circle-client/chrome-extension'))
+const EXTENSION = resolve(process.env.CIRCLE_TEST_EXTENSION ?? join(here, '../../../circle-chrome'))
 const EXTENSION_ID = 'cbhbclhopncdokmjakphflaojpiilaho'
 const skip = !existsSync(CHROME) ? `no Chrome at ${CHROME}` : !existsSync(join(EXTENSION, 'manifest.json')) ? `no extension at ${EXTENSION}` : false
 
