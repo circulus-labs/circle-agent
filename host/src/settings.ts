@@ -5,7 +5,7 @@
 //   - provider keys go into dsh's credential store ($DSH_HOME/.credentials.yaml). dsh reloads
 //     the file on change, so a key works on the next model request without a restart. Keys are
 //     write-only here: status answers say whether one is set and show at most its last 4 chars.
-//   - custom provider routes go into the settings file, which the circle profile's llm-pi-ai row
+//   - custom provider routes (and when to compact the conversation) go into the settings file, which the circle profile's llm-pi-ai row
 //     reads when dsh starts (bundle/cordis.patch.yml); the gateway's hash of them tells both
 //     sides whether the container is up to date.
 //   - the model catalog (scripts/export-models.mjs, baked into the image) is served as is.
@@ -75,11 +75,18 @@ export class AgentSettings {
 
   /** Stores the gateway's routes; `changed` is false when the container already had this hash. */
   async apply(params: unknown): Promise<{ changed: boolean }> {
-    const p = (params ?? {}) as { hash?: unknown; providers?: unknown }
+    const p = (params ?? {}) as { hash?: unknown; providers?: unknown; compaction?: unknown }
     if (typeof p.hash !== 'string' || p.hash.length === 0 || p.hash.length > 128) throw new SettingsError('invalid', 'circle/settings.apply needs { hash, providers }')
     if (typeof p.providers !== 'object' || p.providers === null || Array.isArray(p.providers)) throw new SettingsError('invalid', 'providers must be an object')
+    // When the conversation is compacted (bundle/lib/compaction.js reads it); absent: dsh's default.
+    let compaction: { thresholdTokens: number } | undefined
+    if (p.compaction !== undefined && p.compaction !== null) {
+      const tokens = (p.compaction as { thresholdTokens?: unknown }).thresholdTokens
+      if (typeof p.compaction !== 'object' || !Number.isInteger(tokens) || (tokens as number) <= 0) throw new SettingsError('invalid', 'compaction must be { thresholdTokens: a positive integer }')
+      compaction = { thresholdTokens: tokens as number }
+    }
     if ((await this.settingsHash()) === p.hash) return { changed: false }
-    const text = `${JSON.stringify({ hash: p.hash, providers: p.providers }, null, 2)}\n`
+    const text = `${JSON.stringify({ hash: p.hash, providers: p.providers, ...(compaction ? { compaction } : {}) }, null, 2)}\n`
     if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) throw new SettingsError('invalid', 'settings are too large')
     try {
       await mkdir(dirname(this.paths.settingsFile), { recursive: true })

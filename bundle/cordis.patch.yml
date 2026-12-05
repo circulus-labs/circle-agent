@@ -48,6 +48,17 @@
         return routes;
       })()
 
+# When a long conversation is compacted. The user picks a token count in Circle's settings
+# (300K / 400K / 500K / 1M); the gateway sends it with the custom endpoints, agent-host writes it to
+# $CIRCLE_SETTINGS_FILE and restarts dsh. compaction-basic only takes a fraction of each model's
+# window, so lib/compaction.js (this package) turns the count into per-model ratios. No setting:
+# dsh's defaults (80% of the window). Subagents run on the same models, so they follow it too.
+- id: compaction-basic
+  config: !!js >-
+    process.getBuiltinModule('node:module')
+      .createRequire((process.env.CIRCLE_HOME || '/opt/circle') + '/bundle/lib/')('./compaction.js')
+      .compactionConfigFromEnv(process.env)
+
 # Plugins are chosen by the image, never installed by the model at run time.
 - id: tool-plugin-manager
   disabled: true

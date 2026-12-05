@@ -216,3 +216,19 @@ test('settings calls work while the runtime is down', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('apply stores when to compact the conversation, and refuses a bad value', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'circle-compaction-'))
+  try {
+    const settings = new AgentSettings(paths(dir))
+    assert.deepEqual(await settings.apply({ hash: 'c1', providers: {}, compaction: { thresholdTokens: 300000 } }), { changed: true })
+    const stored = JSON.parse(readFileSync(paths(dir).settingsFile, 'utf8'))
+    assert.deepEqual(stored, { hash: 'c1', providers: {}, compaction: { thresholdTokens: 300000 } })
+    await settings.apply({ hash: 'c2', providers: {} })
+    assert.equal(JSON.parse(readFileSync(paths(dir).settingsFile, 'utf8')).compaction, undefined)
+    await assert.rejects(settings.apply({ hash: 'c3', providers: {}, compaction: { thresholdTokens: -1 } }), /compaction/)
+    await assert.rejects(settings.apply({ hash: 'c3', providers: {}, compaction: { thresholdTokens: '300k' } }), /compaction/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

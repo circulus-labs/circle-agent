@@ -20,7 +20,7 @@ const out = []
 for (const [id, provider] of Object.entries(providers)) {
   let models
   if (provider.adapter) {
-    models = (provider.models ?? []).map(m => ({ id: m.id, name: m.name ?? m.id }))
+    models = (provider.models ?? []).map(m => ({ id: m.id, name: m.name ?? m.id, ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}) }))
   } else {
     const catalog = JSON.parse(readFileSync(join(dataDir, `${id}.json`), 'utf8'))
     models = []
