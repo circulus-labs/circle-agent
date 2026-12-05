@@ -4,6 +4,7 @@
 //   tools/execute        runs the tool body inside a scope that says whether this call was approved
 //   subprocess.spawn     every child process, whoever starts it, runs under Seatbelt (seatbelt.js)
 //   fs.resolve           in-process file tools: the target is checked again when it is opened
+//   agents.with*Initiator  work dsh starts for an agent (a subagent's turns) leaves the call's scope
 //
 // Auto review and dsh's own sandbox modes sit inside this and cannot widen it. Anything started
 // outside an approved call, including code not written yet, is confined.
@@ -62,6 +63,16 @@ export function installWorkspaceLock(ctx, options) {
   patch(ctx.subprocess, 'spawnTerminal', original => function (spec) {
     return original.call(this, { ...spec, argv: wrapArgv(spec.argv, profiles.strict) })
   })
+  // A tool call's scope belongs to that call alone. Async context would otherwise carry it into
+  // whatever the call starts and outlives it: a subagent's driver (spawn_agent, send_message), a card
+  // action, a shared watcher. That work is dsh's own, and the child's first turn looks for the
+  // project root (.git) upward from its cwd, which the lock then refused as a tool read of
+  // ~/.circle. dsh starts all of it through these two, so it begins outside any call; the child's
+  // own tool calls get a scope of their own again in tools/execute.
+  for (const method of ['withInitiator', 'withoutInitiator'])
+    patch(ctx.agents, method, original => function (...args) {
+      return scope.exit(() => original.apply(this, args))
+    })
   patch(ctx.fs, 'resolve', original => async function (...args) {
     const target = await original.apply(this, args)
     const store = scope.getStore()

@@ -4,12 +4,13 @@
 //
 //   node scripts/check-workspace-lock.mjs [agent-runtime directory]     prints "workspace lock holds"
 import { spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { zstdDecompressSync } from 'node:zlib'
 
 const runtime = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'dist-macos', 'agent-runtime'))
 const root = mkdtempSync(join(homedir(), '.circle-lock-check-'))
@@ -27,6 +28,10 @@ cpSync(join(runtime, 'dsh-home', 'profiles', 'circle'), join(dsh, 'profiles', 'c
 // ---- the scripted model: one tool call per turn, then "done". Auto review always allows, so
 // whatever stops a call here is the lock.
 let planned
+// The one tool call a subagent makes: served to the request whose first user message is the
+// subagent's prompt, so the parent's next request cannot take it.
+let childPlanned
+const CHILD_PROMPT = 'lock check: one call, then reply done'
 const server = createServer(async (req, res) => {
   let raw = ''
   for await (const chunk of req) raw += chunk
@@ -41,6 +46,12 @@ const server = createServer(async (req, res) => {
   }
   if (system.includes('exactly one JSON object')) return reply({ content: '{"risk":"low","decision":"allow"}' })
   if (!body.tools?.length) return reply({ content: 'title' })
+  const firstUser = JSON.stringify(body.messages?.find(m => m.role === 'user')?.content ?? '')
+  if (childPlanned && firstUser.includes(CHILD_PROMPT)) {
+    const { name, args } = childPlanned
+    childPlanned = undefined
+    return reply({ tool_calls: [{ index: 0, id: `call_${Math.random().toString(36).slice(2)}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
+  }
   if (!planned) return reply({ content: 'done' })
   const { name, args } = planned
   planned = undefined
@@ -104,6 +115,37 @@ const call = async (name, args, answer = false) => {
 }
 const bash = (command, extra = {}, answer = false) => call('bash', { description: 'check', command, ...extra }, answer)
 
+/** Every subagent session's records, once each has ended a turn (30 s at most). */
+const subagentSessions = async () => {
+  const sessionsRoot = join(dsh, 'sessions')
+  const read = () => {
+    const sessions = []
+    let settled = true
+    for (const dir of existsSync(sessionsRoot) ? readdirSync(sessionsRoot) : [])
+      for (const id of readdirSync(join(sessionsRoot, dir))) {
+        const file = join(sessionsRoot, dir, id, 'session.v4.jsonl.zstd')
+        if (!existsSync(file)) continue
+        let records
+        try {
+          records = zstdDecompressSync(readFileSync(file)).toString('utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+        } catch {
+          settled = false // still being written
+          continue
+        }
+        if (records[0]?.origin !== 'subagent') continue
+        if (!records.some(r => r.type === 'turn/end')) settled = false
+        sessions.push(records)
+      }
+    return { sessions, settled }
+  }
+  for (let i = 0; i < 60; i++) {
+    const { sessions, settled } = read()
+    if (sessions.length > 0 && settled) return sessions
+    await new Promise(r => setTimeout(r, 500))
+  }
+  return read().sessions
+}
+
 let failures = 0
 const check = (label, ok, detail = '') => {
   if (!ok) failures++
@@ -153,6 +195,16 @@ try {
   check("Circle's identity key: closed even to an approved command", r.cards === 1 && !leaked(r), r)
   r = await bash('curl -sS -m 20 -o /dev/null -w "%{http_code}" https://example.com; git init -q g && cd g && git -c user.name=a -c user.email=a@b.c commit -q --allow-empty -m x && git log --oneline | head -1; env | grep -c CIRCLE_FAKE_KEY')
   check('https and git work in the workspace', r.out.includes('200') && / x/.test(r.out), r)
+  // A subagent's turns are dsh's own work, not part of the parent's subagent call: its first turn
+  // looks for the project root (.git) above its cwd, which the lock once refused as a tool read of
+  // ~/.circle, so every subagent died before its first step.
+  childPlanned = { name: 'read', args: { file_path: join(state, 'home', 'identity.key') } }
+  await call('subagent', { description: 'lock check', prompt: CHILD_PROMPT })
+  const [subagent = []] = await subagentSessions()
+  const turns = subagent.filter(r => r.type === 'turn/end').map(r => r.data)
+  check("a subagent's turn runs", turns.length > 0 && turns.every(t => t.reason?.kind !== 'error'), turns)
+  const childResults = subagent.filter(r => r.type === 'tool/result').map(r => JSON.stringify(r.data))
+  check("a subagent's own tool call is still confined", childResults.length === 1 && !/IDENTITY-SECRET/.test(childResults[0]) && /"isError":true/.test(childResults[0]), childResults)
 } catch (error) {
   failures++
   console.error(error, stderr)
