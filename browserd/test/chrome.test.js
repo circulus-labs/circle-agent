@@ -74,7 +74,7 @@ before(async () => {
   await new Promise(r => http.listen(0, '127.0.0.1', r))
   port = http.address().port
 
-  daemon = createDaemon({ dir: join(dir, 'browserd'), agentSocket: join(dir, 'a.sock'), adminSocket: join(dir, 'b.sock'), chromium, log: () => {} })
+  daemon = createDaemon({ dir: join(dir, 'browserd'), agentSocket: join(dir, 'a.sock'), adminSocket: join(dir, 'b.sock'), chromium, linkWaitMs: 1500, log: () => {} })
   await daemon.start()
 
   // The user's Chrome: its own profile, with the native host registered in it.

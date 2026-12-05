@@ -35,6 +35,12 @@ const SECRET_TOKEN_MS = 5 * 60_000
 const SECRET_GRANT_MS = 5 * 60_000
 /** The user's control lapses after this long without input from them. */
 const CONTROL_IDLE_MS = 3 * 60_000
+/**
+ * How long a browser call waits for the user's Chrome to link again. The extension's link drops
+ * now and then (Chrome restarts its service worker, the app restarts) and the extension tries again
+ * every minute, so a scheduled task should not fail in the gap.
+ */
+const LINK_WAIT_MS = 75_000
 /** Agent methods that only read: allowed while the user has the browser. */
 const READ_ONLY = new Set(['status', 'snapshot', 'screenshot', 'secrets.list'])
 
@@ -45,7 +51,7 @@ const IN_CHROME = "[In the user's own Chrome, where they are signed in as themse
 class ChromeUnavailable extends Error {
   constructor() {
     super(
-      "The user set Circle's browser to their own Chrome (我的 Chrome), and it is not connected right now. Ask them to open Chrome (with the Circle extension) and check 设置 → 浏览器 in Circle; do not try another browser.",
+      "The user set Circle's browser to their own Chrome (我的 Chrome), and Chrome has not been connected to Circle for over a minute (Chrome is closed, or the Circle extension is off). This is not about subagents: every agent uses the same browser. Tell the user Chrome needs to be open with the Circle extension connected (设置 → 浏览器 in Circle); do not try another browser.",
     )
   }
 }
@@ -70,6 +76,7 @@ export function createDaemon({
   uploadRoots = [],
   idleMs = IDLE_MS,
   controlIdleMs = CONTROL_IDLE_MS,
+  linkWaitMs = LINK_WAIT_MS,
   log = () => {},
 }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -89,7 +96,24 @@ export function createDaemon({
   let provider = readProvider()
   /** The user's Chrome, while its extension is linked: { socket, hello, send, onFrame }. */
   let link
+  /** Calls waiting for Chrome to link again. */
+  const linkWaiters = new Set()
   let sessionProvider // which provider `session` came from
+
+  /** Resolves when Chrome is linked, or after `ms` (the caller checks `link`). */
+  function linked(ms) {
+    if (link || ms <= 0) return Promise.resolve()
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer)
+        linkWaiters.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      timer.unref?.()
+      linkWaiters.add(done)
+    })
+  }
 
   function readProvider() {
     try {
@@ -111,7 +135,12 @@ export function createDaemon({
     touch()
     if (session && sessionProvider === provider) return session
     if (session) await closeBrowser(`switched to ${provider}`)
-    if (provider === 'chrome' && !link) throw new ChromeUnavailable()
+    if (provider === 'chrome' && !link) {
+      log("waiting for the user's Chrome to link")
+      await linked(linkWaitMs)
+      if (provider === 'chrome' && !link) throw new ChromeUnavailable()
+      if (session && sessionProvider === provider) return session
+    }
     const from = provider
     opening ??= (
       from === 'chrome'
@@ -405,6 +434,7 @@ export function createDaemon({
       if (sessionProvider === 'chrome') void closeBrowser('the Chrome link closed')
     })
     log(`the user's Chrome is linked (${String(hello.product ?? 'Chrome').slice(0, 60)})`)
+    for (const wake of [...linkWaiters]) wake()
     if (previous) {
       previous.socket.destroy()
       if (sessionProvider === 'chrome') void closeBrowser('a newer Chrome link')
