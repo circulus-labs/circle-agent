@@ -8,8 +8,8 @@
 
 **不用配置的私人 agent。**
 
-Circle 在 Mac 上点一下就装好，替你查资料、整理日程、读文献、上网办事。<br />
-扫个二维码，手机上也能用。不要账号，每条消息都端到端加密，连我们的中继也看不懂。
+Circle 在你的电脑上点一下就装好，替你查资料、整理日程、读文献、上网办事。<br />
+扫个二维码，手机上也能用。不要账号，设备之间的消息端到端加密。
 
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
@@ -32,7 +32,7 @@ Circle 在 Mac 上点一下就装好，替你查资料、整理日程、读文�
 大多数 AI 助手要你二选一：**好用**（云服务，对话和网站登录都存在别人的服务器上），或者**私密**（自部署的框架，要自己折腾 Docker、端口转发和配置文件）。Circle 想两样都要。
 
 - **装上就能用。** 一个安装包装好 agent 和 app。不要 Docker，不要命令行，不要注册账号。手机扫个二维码就加进来。
-- **连我们也看不到。** agent 跑在你的电脑上。手机和网页经过中继连它，中继只转发端到端加密的密文，看不懂你说了什么。你的电脑也不用对外开端口。
+- **数据留在你的电脑上。** agent 跑在你自己的电脑上，对话、文件和密码都存在本地。手机和网页经过中继连它，中继只转发端到端加密的密文；你的电脑也不用对外开端口。
 - **默认就安全。** agent 被关在自己的工作目录里，要碰目录外的文件先问你。网站密码加密保存，由浏览器填入，模型永远看不到明文。
 
 |  | 云端助手 | 自部署 agent 框架 | **Circle** |
@@ -155,7 +155,7 @@ pnpm image                  # Linux 镜像 circle-agent:dev（需要 Docker）
 
 ## 路线图
 
-- [x] agent 跑在自己的 Mac 上，不要账号
+- [x] agent 跑在自己的电脑上（macOS、Linux），不要账号
 - [x] 端到端加密中继，扫码配对
 - [x] 桌面、iOS、网页客户端
 - [x] 模型看不到的网站密码

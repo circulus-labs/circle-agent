@@ -8,8 +8,8 @@
 
 **A private agent with zero setup.**
 
-Circle installs on your Mac in one click and gets things done for you: searching the web, keeping your schedule, reading papers.<br />
-Scan a QR code and it's on your phone too. No account, and every message is end-to-end encrypted, so even our relay can't read it.
+Circle installs on your computer in one click and gets things done for you: searching the web, keeping your schedule, reading papers.<br />
+Scan a QR code and it's on your phone too. No account, and messages between your devices are end-to-end encrypted.
 
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
@@ -32,7 +32,7 @@ Scan a QR code and it's on your phone too. No account, and every message is end-
 Most AI assistants make you choose: **easy** (a cloud service that keeps your chats and logins on someone else's server) or **private** (a self-hosted framework you assemble with Docker, port forwarding and config files). Circle aims for both.
 
 - **Ready in one click.** One installer for the agent and the app. No Docker, no terminal, no account. Add your phone by scanning a QR code.
-- **Private even from us.** The agent runs on your computer. Phones and browsers reach it through a relay that only forwards end-to-end encrypted traffic, so the relay can't read your messages. Your computer never opens an inbound port.
+- **Your data stays home.** The agent runs on your own computer, so your conversations, files and passwords are stored there. Phones and browsers reach it through a relay that only forwards end-to-end encrypted traffic, and your computer never opens an inbound port.
 - **Safe by default.** The agent is confined to its own folder and asks before touching anything outside it. Website passwords are stored encrypted and filled in by the browser; the model never sees them.
 
 |  | Cloud assistant | Self-hosted agent framework | **Circle** |
@@ -155,7 +155,7 @@ What's in the image, the agent-host protocol, where models and keys are stored, 
 
 ## Roadmap
 
-- [x] Agent on your own Mac, no account
+- [x] Agent on your own computer (macOS, Linux), no account
 - [x] End-to-end encrypted relay, pairing by QR code
 - [x] Desktop, iOS and web clients
 - [x] Website passwords the model never sees
