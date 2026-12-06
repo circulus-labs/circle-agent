@@ -15,8 +15,9 @@ Circle 在你的电脑上点一下就装好，替你查资料、整理日程、�
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![e2e](https://img.shields.io/badge/devices-end--to--end%20encrypted-black)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![release](https://img.shields.io/github/v/release/circulus-labs/circle-agent?include_prereleases)](https://github.com/circulus-labs/circle-agent/releases)
 
-[官网](https://circulus.top/zh/) · [网页版](https://circulus.top/client/) · [快速开始](#快速开始) · [开发说明](docs/development.md)
+[官网](https://circulus.top/zh/) · [下载](https://github.com/circulus-labs/circle-agent/releases) · [网页版](https://circulus.top/client/) · [快速开始](#快速开始) · [开发说明](docs/development.md)
 
 [English](README.md) · **简体中文**
 
@@ -78,7 +79,7 @@ Circle 在你的电脑上点一下就装好，替你查资料、整理日程、�
 
 Apple 芯片，macOS 11 以上。一个 dmg 同时装好 agent 和桌面客户端，**不需要 Docker 或 Node.js**。
 
-1. 下载 `Circle_*_macos_arm64.dmg`：[build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml) 最近一次成功的运行 → Artifacts → `circle-macos-arm64`。
+1. 从[最新的 Release](https://github.com/circulus-labs/circle-agent/releases) 下载 `Circle_*_macos_arm64.dmg`。想用 `dev` 的最新构建，可以去 [build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml) → Artifacts → `circle-macos-arm64` 下载（要登录 GitHub）。
 2. 把 `Circle.app` 拖进「应用程序」。安装包还没有经过 Apple 公证，第一次打开会被拦：到 系统设置 → 隐私与安全性，点「仍要打开」。
 3. 打开 Circle，点「启动」。本机的窗口自动和 agent 配对。
 
