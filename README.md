@@ -22,10 +22,7 @@ Scan a QR code and it's on your phone too. No account, and messages between your
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png" />
-  <img src="docs/assets/screenshot-light.png" alt="Circle on the desktop: the agent sorting this week's assignments by deadline while it searches the web" />
-</picture>
+<p align="center"><img src="docs/assets/screenshot.png" width="880" alt="Circle on the Mac: scheduled tasks run in the background and report back in the conversation" /></p>
 
 ## Why Circle
 
