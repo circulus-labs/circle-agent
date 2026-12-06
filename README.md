@@ -6,7 +6,7 @@
 
 ### Install. Scan. Talk.
 
-**A private agent with zero setup.**
+**A private agent, without the hassle.**
 
 Circle installs on your computer in one click and gets things done for you: searching the web, keeping your schedule, reading papers.<br />
 Scan a QR code and it's on your phone too. No account, and messages between your devices are end-to-end encrypted.
