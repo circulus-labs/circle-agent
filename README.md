@@ -12,6 +12,7 @@ Talk to it from your phone or any browser. Your conversations, files and passwor
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![e2e](https://img.shields.io/badge/devices-end--to--end%20encrypted-black)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [Website](https://circulus.top) · [Web app](https://circulus.top/client/) · [Quick start](#quick-start) · [Developer guide](docs/development.md)
 
@@ -171,7 +172,7 @@ Found a vulnerability? Please report it privately through [GitHub security advis
 
 ## License
 
-To be announced before the public release.
+[MIT](LICENSE). Parts of `browserd/` are adapted from DS-Bot under the Apache License 2.0; see [browserd/LICENSE.DS-Bot](browserd/LICENSE.DS-Bot).
 
 ## Acknowledgements
 

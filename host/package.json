@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Runs dsh's SDK JSON-RPC runtime as a child process and exposes it to the Circle gateway over an authenticated WebSocket.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/bridge.js",
   "types": "./dist/bridge.d.ts",

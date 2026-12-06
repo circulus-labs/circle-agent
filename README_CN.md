@@ -12,6 +12,7 @@
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![e2e](https://img.shields.io/badge/devices-end--to--end%20encrypted-black)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [官网](https://circulus.top/zh/) · [网页版](https://circulus.top/client/) · [快速开始](#快速开始) · [开发说明](docs/development.md)
 
@@ -171,7 +172,7 @@ pnpm image                  # Linux 镜像 circle-agent:dev（需要 Docker）
 
 ## 许可证
 
-正式开源前公布。
+[MIT](LICENSE)。`browserd/` 中有部分代码改自 DS-Bot，按 Apache License 2.0 使用，见 [browserd/LICENSE.DS-Bot](browserd/LICENSE.DS-Bot)。
 
 ## 致谢
 

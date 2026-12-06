@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "The agent's browser (Chromium via Playwright) and the user's site credentials, in a process the model's tools cannot read. Partly adapted from DS Bot (Apache-2.0, see LICENSE.DS-Bot).",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "main": "./lib/daemon.js",
   "bin": {
