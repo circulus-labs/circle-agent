@@ -8,7 +8,7 @@
   "keywords": [
     "dsh-plugin"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "files": [
     "cordis.patch.yml",
     "lib/",
@@ -24,6 +24,6 @@
   },
   "scripts": {
     "build": "true",
-    "test": "true"
+    "test": "node --test \"test/*.test.js\""
   }
 }

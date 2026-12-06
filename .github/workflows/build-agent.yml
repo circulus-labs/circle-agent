@@ -1,0 +1,214 @@
+# Builds the agent for each platform:
+#   linux: the docker image (amd64 + arm64, native runners), pushed to ghcr.io on dev/main/tags
+#   macos: Circle.app with the bundled agent runtime, as a dmg artifact
+# Windows comes later.
+#
+# The build needs circle-gateway, circle-plugins and circle-client next to this repo. They are
+# private: add a repository secret CIRCLE_REPOS_READ_TOKEN, a fine-grained token with read access
+# to their contents. Each is checked out on the branch of the same name if it exists, else dev.
+name: build-agent
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Build the macOS dmg too
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BRANCH: ${{ github.head_ref || github.ref_name }}
+  IMAGE: ghcr.io/circulus-labs/circle-agent
+
+jobs:
+  refs:
+    runs-on: ubuntu-latest
+    outputs:
+      gateway: ${{ steps.pick.outputs.circle-gateway }}
+      plugins: ${{ steps.pick.outputs.circle-plugins }}
+      client: ${{ steps.pick.outputs.circle-client }}
+    steps:
+      - id: pick
+        env:
+          TOKEN: ${{ secrets.CIRCLE_REPOS_READ_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Missing secret CIRCLE_REPOS_READ_TOKEN (read access to circle-gateway, circle-plugins, circle-client)"
+            exit 1
+          fi
+          for repo in circle-gateway circle-plugins circle-client; do
+            url="https://x-access-token:${TOKEN}@github.com/circulus-labs/${repo}.git"
+            if git ls-remote --exit-code --heads "$url" "$BRANCH" >/dev/null; then ref="$BRANCH"; else ref=dev; fi
+            echo "$repo -> $ref"
+            echo "$repo=$ref" >> "$GITHUB_OUTPUT"
+          done
+
+  linux:
+    needs: refs
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: circle-agent
+      - uses: actions/checkout@v4
+        with:
+          repository: circulus-labs/circle-gateway
+          ref: ${{ needs.refs.outputs.gateway }}
+          path: circle-gateway
+          token: ${{ secrets.CIRCLE_REPOS_READ_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: circulus-labs/circle-plugins
+          ref: ${{ needs.refs.outputs.plugins }}
+          path: circle-plugins
+          token: ${{ secrets.CIRCLE_REPOS_READ_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build (push by digest unless a pull request)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: circle-agent
+          platforms: linux/${{ matrix.arch }}
+          build-contexts: |
+            circle-gateway=circle-gateway
+            circle-plugins=circle-plugins
+          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+          cache-to: type=gha,scope=linux-${{ matrix.arch }},mode=max
+          outputs: ${{ github.event_name == 'pull_request' && 'type=cacheonly' || format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) }}
+      - name: Smoke test
+        run: |
+          docker buildx build --load -t circle-agent:ci --platform linux/${{ matrix.arch }} \
+            --build-context circle-gateway=circle-gateway --build-context circle-plugins=circle-plugins \
+            --cache-from type=gha,scope=linux-${{ matrix.arch }} circle-agent
+          docker run --rm --entrypoint sh circle-agent:ci -c 'command -v circle-pair && node --version && test -f /opt/circle/home/dist/bin.js'
+      - name: Record digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-manifest:
+    needs: linux
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha,format=short
+      - name: Push the multi-arch manifest
+        working-directory: digests
+        run: |
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}"
+
+  macos:
+    needs: refs
+    # macOS runners cost ~10x Linux minutes: not on every pull request.
+    if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || inputs.macos)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: circle-agent
+      - uses: actions/checkout@v4
+        with:
+          repository: circulus-labs/circle-gateway
+          ref: ${{ needs.refs.outputs.gateway }}
+          path: circle-gateway
+          token: ${{ secrets.CIRCLE_REPOS_READ_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: circulus-labs/circle-plugins
+          ref: ${{ needs.refs.outputs.plugins }}
+          path: circle-plugins
+          token: ${{ secrets.CIRCLE_REPOS_READ_TOKEN }}
+      - uses: actions/checkout@v4
+        with:
+          repository: circulus-labs/circle-client
+          ref: ${{ needs.refs.outputs.client }}
+          path: circle-client
+          token: ${{ secrets.CIRCLE_REPOS_READ_TOKEN }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: circle-client/desktop/src-tauri -> target
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: |
+          pnpm --dir circle-agent install --frozen-lockfile
+          pnpm --dir circle-gateway install --frozen-lockfile
+          pnpm --dir circle-gateway -r build
+          pnpm --dir circle-client/core install --frozen-lockfile
+          pnpm --dir circle-client/desktop install --frozen-lockfile
+      - name: Build the dmg
+        working-directory: circle-agent
+        run: pnpm macos:dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: circle-macos-arm64
+          path: circle-agent/dist-macos/*.dmg
+          if-no-files-found: error

@@ -165,7 +165,7 @@ export async function openBrowser({ chromium, profileDir, headless = true, chann
   return createSession({ context, page, cookieFile, actionTimeout, uploadRoots, redact, onPage })
 }
 
-export function createSession({ context, page, cookieFile, actionTimeout = ACTION_TIMEOUT, uploadRoots = [], redact = text => text, onPage }) {
+export function createSession({ context, page, cookieFile, actionTimeout = ACTION_TIMEOUT, uploadRoots = [], redact = text => text, onPage, shutdown }) {
   const pages = new Set()
   const unknownByOrigin = new Map()
   const unknownPageOrigins = new WeakMap()
@@ -618,6 +618,8 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
       return { url: target.url(), image: image.toString('base64') }
     },
     async close() {
+      // Someone else's browser (the user's Chrome): only let go of it, keep nothing.
+      if (shutdown) return shutdown()
       const cookies = await context.cookies().catch(() => [])
       // Session cookies would die with the browser; keep them for 30 days like a remembered login.
       const kept = cookies.map(cookie => (cookie.expires > 0 ? cookie : { ...cookie, expires: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60 }))

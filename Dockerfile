@@ -85,12 +85,15 @@ COPY --from=circle-plugins --chown=node:node packages/reminders/package.json pac
 COPY --from=circle-plugins --chown=node:node packages/reminders/lib /opt/circle/plugins/reminders/lib
 COPY --from=circle-plugins --chown=node:node packages/papers/package.json packages/papers/README.md /opt/circle/plugins/papers/
 COPY --from=circle-plugins --chown=node:node packages/papers/lib /opt/circle/plugins/papers/lib
+COPY --from=circle-plugins --chown=node:node packages/feeds/package.json packages/feeds/README.md /opt/circle/plugins/feeds/
+COPY --from=circle-plugins --chown=node:node packages/feeds/lib /opt/circle/plugins/feeds/lib
 COPY --from=circle-plugins --chown=node:node packages/browser/package.json packages/browser/README.md /opt/circle/plugins/browser/
 COPY --from=circle-plugins --chown=node:node packages/browser/lib /opt/circle/plugins/browser/lib
 COPY --from=host-build --chown=node:node /out/host /opt/circle/host
 COPY --from=home-build --chown=node:node /out/home /opt/circle/home
 COPY --from=host-build --chown=root:root /out/browserd /opt/circle/browserd
 COPY --chmod=755 scripts/entrypoint.sh /opt/circle/entrypoint.sh
+COPY --chmod=755 scripts/circle-pair /usr/local/bin/circle-pair
 COPY scripts/export-models.mjs /opt/circle/export-models.mjs
 
 # browserd's key for the credentials at rest: a volume of its own, apart from /data (compose files).
@@ -105,6 +108,7 @@ RUN DSH_HOME=/opt/circle/dsh-home dsh circle --from-default-profile sdk --help >
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/gmail \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/reminders \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/papers \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/feeds \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/browser \
  && DSH_HOME=/opt/circle/dsh-home dsh --profile circle --dump-config > /opt/circle/circle-profile.dump.yml \
  && node /opt/circle/export-models.mjs /opt/circle/bundle/providers.json \

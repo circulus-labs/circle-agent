@@ -6,7 +6,7 @@
 
 Circle 的 agent 镜像：dsh（DeepSeek Harness）+ circle profile + agent-host。**这里不写 agent 引擎**：
 agent 循环、会话、工具、沙箱都来自 dsh；Circle 的产品功能在 circle-gateway、circle-server、circle-client；
-Circle 自己的 dsh 插件在 circle-plugins。先读 [README.md](README.md)、[docs/architecture.md](docs/architecture.md) 和 [../circle-docs/architecture.md](../circle-docs/architecture.md)。
+Circle 自己的 dsh 插件在 circle-plugins。先读 [README.md](README.md)、[docs/development.md](docs/development.md)、[docs/architecture.md](docs/architecture.md) 和 [../circle-docs/architecture.md](../circle-docs/architecture.md)。
 
 ## 常用命令
 
@@ -18,7 +18,7 @@ docker compose up -d --build
 pnpm build && pnpm probe      # 扮演网关连容器
 ```
 
-改了 agent-host 要跑 `pnpm test`；改了 Dockerfile、bundle 或 dsh 版本，要构建镜像并按 README"如何验证"第 2 步用真实模型跑一遍。
+改了 agent-host 要跑 `pnpm test`；改了 Dockerfile、bundle 或 dsh 版本，要构建镜像并按 [docs/development.md](docs/development.md)「开发和验证」第 2 步用真实模型跑一遍。
 
 ## 约定
 

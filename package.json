@@ -2,7 +2,7 @@
   "name": "circle-agent",
   "private": true,
   "description": "Circle's per-user agent image: dsh (DeepSeek Harness) with the Circle profile, plus agent-host, the bridge the Circle gateway connects to.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
@@ -12,6 +12,8 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "image": "docker build --build-context circle-plugins=../circle-plugins --build-context circle-gateway=../circle-gateway -t circle-agent:dev .",
+    "macos:runtime": "node scripts/build-macos-runtime.mjs",
+    "macos:dmg": "node scripts/build-macos-dmg.mjs",
     "probe": "node --env-file-if-exists=.env host/dist/probe.js"
   }
 }
