@@ -22,10 +22,7 @@ Circle 在你的电脑上点一下就装好，替你查资料、整理日程、�
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png" />
-  <img src="docs/assets/screenshot-light.png" alt="Circle 桌面端：agent 一边搜索网页，一边按截止时间整理这周的作业" />
-</picture>
+<p align="center"><img src="docs/assets/screenshot.png" width="880" alt="Circle 的 Mac 桌面端：定时任务在后台跑完，结果回到对话里" /></p>
 
 ## 为什么是 Circle
 
