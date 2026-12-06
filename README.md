@@ -2,112 +2,177 @@
 
 <img src="docs/assets/logo.svg" width="96" alt="Circle" />
 
-# Circle Agent
+# Circle
 
-**跑在你自己电脑上的私人 agent。**<br />
-手机和网页随时叫得动它；对话、文件和密钥一直留在你的机器上。
+**A personal AI agent that's easy for anyone, and private even from us.**
+
+Install one app on your Mac and you have an agent that searches the web, keeps your schedule, reads papers and gets things done online.<br />
+Talk to it from your phone or any browser. Your conversations, files and passwords stay on your own computer.
 
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
-![dsh](https://img.shields.io/badge/dsh-0.2.2--rc.1-blue)
+![e2e](https://img.shields.io/badge/devices-end--to--end%20encrypted-black)
 
-[官网](https://circulus.top) · [网页版客户端](https://circulus.top/client/) · [开发说明](docs/development.md)
+[Website](https://circulus.top) · [Web app](https://circulus.top/client/) · [Quick start](#quick-start) · [Developer guide](docs/development.md)
+
+**English** · [简体中文](README_CN.md)
 
 </div>
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png" />
+  <img src="docs/assets/screenshot-light.png" alt="Circle on the desktop: the agent sorting this week's assignments by deadline while it searches the web" />
+</picture>
 
-## 特点
+## Why Circle
 
-- **在你的电脑上跑**：agent 装在 Mac 或 Linux 上，不托管在别人的服务器里。
-- **不要账号**：agent 自己生成密钥，向中继证明身份；设备靠配对时记下的指纹认它。
-- **端到端加密**：设备和 agent 之间的消息都加密，中继 [circulus.top](https://circulus.top) 只转发密文。
-- **有边界**：模型只能写自己的工作目录；要碰目录外的文件，每次弹卡片问你（Mac 用 Seatbelt 沙箱，Linux 用容器隔离）。
-- **任意模型**：17 家内置供应商（OpenAI、Anthropic、Gemini、DeepSeek……），或任何 OpenAI 兼容的端点（Ollama、vLLM、LM Studio）。
-- **密码模型看不到**：网站登录加密存在 agent 里，只能由浏览器在绑定的网站上填入。
+Most AI assistants make you choose: **easy** (a cloud service that keeps your chats and logins on someone else's server) or **private** (a self-hosted framework you assemble with Docker, port forwarding and config files). Circle aims for both.
+
+- **Ready in one click.** One installer for the agent and the app. No Docker, no terminal, no account. Add your phone by scanning a QR code.
+- **Private even from us.** The agent runs on your computer. Phones and browsers reach it through a relay that only forwards end-to-end encrypted traffic, so the relay can't read your messages. Your computer never opens an inbound port.
+- **Safe by default.** The agent is confined to its own folder and asks before touching anything outside it. Website passwords are stored encrypted and filled in by the browser; the model never sees them.
+
+|  | Cloud assistant | Self-hosted agent framework | **Circle** |
+|---|---|---|---|
+| Setup | Sign up | Docker, config files, open a port or set up a tunnel | **Install an app** |
+| Where your chats and files live | Provider's servers | Your machine | **Your machine** |
+| Use it from your phone | Yes | Only if you expose it | **Yes, by QR code** |
+| Who can read the traffic | The provider | Depends on your setup | **Only your devices** |
+| Account required | Yes | No | **No** |
+
+## Features
+
+- 💬 **One conversation that keeps going.** No "new chat". The agent remembers what you've talked about.
+- 🕐 **Works in the background.** Browses, watches your calendar, sorts your reading list; results land back in the conversation while you keep chatting.
+- 🃏 **Asks you with cards.** Confirmations, choices, sign-ins and forms appear as cards you can answer on whichever device is in your hand.
+- 🧩 **Panels and plugins.** Reminders, a paper library, and a live view of the agent's browser sit beside the chat. Plugins can add more.
+- 🔐 **Passwords the model never sees.** Site logins are bound to their website and stored encrypted; the model only gets a handle.
+- 🤖 **Any model, even a local one.** 17 built-in providers (OpenAI, Anthropic, Gemini, DeepSeek…) or any OpenAI-compatible endpoint (Ollama, vLLM, LM Studio). With a local model, nothing about your conversations leaves your machine.
+- 📱 **Every device.** Mac desktop app, iOS app and a web app that runs in any browser.
+
+## How it works
 
 ```
- 手机 / 网页 / Mac 客户端  ──端到端加密──▶  中继 circulus.top  ──▶  你电脑上的 Circle Agent（dsh）
+ Phone / browser / desktop app ──end-to-end encrypted──▶ Relay (circulus.top) ──▶ Circle Agent on your computer
+                                                         sees only ciphertext       ├─ conversation server
+                                                         no account needed          ├─ agent runtime + tools
+                                                                                    └─ browser + password vault
 ```
 
-## 快速开始
+- **Identity without accounts.** The agent generates its own key pair and proves itself to the relay with it. Devices remember the agent's fingerprint when they pair, so nobody in the middle can impersonate it.
+- **Encrypted end to end.** Devices and the agent talk over a Noise IK channel. Pairing codes are one-time and expire in minutes.
+- **Outbound only.** The agent dials out to the relay. Nothing on your computer listens on the internet.
+- **Sandboxed.** On macOS the agent runs under a Seatbelt profile that only lets it write to `~/.circle/workspace`; on Linux it runs in a container. The browser and the password vault run as a separate user that the model's tools cannot read.
 
-1. **装 agent**：[macOS](#macos) 或 [Linux](#linux)。
-2. **连客户端**：Mac 版自带，打开就连上；其他设备用[网页版](https://circulus.top/client/)或手机扫码配对，见[连接客户端](#连接客户端)。
-3. **填模型 key**：客户端里 设置 → 模型，选供应商、填 key。
+Deeper dives: [architecture](docs/architecture.md) · [developer guide](docs/development.md).
 
-## 安装
+## Quick start
+
+1. **Install the agent** on a [Mac](#macos) or a [Linux](#linux) machine.
+2. **Connect a client.** The Mac app is included and connects by itself. On other devices, open the [web app](https://circulus.top/client/) or the iOS app and scan the pairing code (see [Connect a client](#connect-a-client)).
+3. **Pick a model.** In the client, open Settings → Models, choose a provider and paste your key.
+
+## Installation
 
 ### macOS
 
-Apple 芯片，macOS 11 以上。一个 dmg 同时装好 agent 和桌面客户端，**不需要 Docker 或 Node.js**。
+Apple silicon, macOS 11 or later. One dmg installs both the agent and the desktop app; **no Docker or Node.js needed**.
 
-1. 下载 `Circle_*_macos_arm64.dmg`：[Actions → build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml) 里最近一次成功的运行 → Artifacts → `circle-macos-arm64`。
-2. 把 `Circle.app` 拖进「应用程序」。安装包没有经过 Apple 公证，第一次打开会被拦：到 系统设置 → 隐私与安全性，点「仍要打开」。
-3. 打开 Circle，点「启动」。本机的窗口自动和 agent 配对。
+1. Download `Circle_*_macos_arm64.dmg` from the latest successful run of [build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml) → Artifacts → `circle-macos-arm64`.
+2. Drag `Circle.app` into Applications. The build is not notarized yet, so macOS blocks it the first time: open System Settings → Privacy & Security and click "Open Anyway".
+3. Open Circle and click **Start**. The window on this Mac pairs with the agent automatically.
 
-数据都在 `~/.circle`，模型的工作目录是 `~/.circle/workspace`。沙箱边界、不休眠等细节见 [macos/README.md](macos/README.md)。
+Everything lives in `~/.circle`; the model's working folder is `~/.circle/workspace`. Sandbox details and keeping the Mac awake: [macos/README.md](macos/README.md).
 
 ### Linux
 
-适合没有显示器的机器：家里的小主机、NAS、云服务器（x86_64 或 arm64）。agent 跑在一个容器里，需要 Docker 和 docker compose。
+For headless machines: a home server, a NAS or a cloud VM (x86_64 or arm64). The agent runs in a container and needs Docker with docker compose.
 
 ```bash
 git clone https://github.com/circulus-labs/circle-agent.git
 cd circle-agent/linux
-cp config.example.json config/config.json   # 填上模型和 key
+cp config.example.json config/config.json   # add your model and key
 docker compose up -d
-docker compose logs agent                   # 第一次启动时打印配对二维码
+docker compose logs agent                   # prints a pairing QR code on first start
 ```
 
-镜像是 CI 构建的 `ghcr.io/circulus-labs/circle-agent:dev`。仓库私有期间，先用有 `read:packages` 权限的 token `docker login ghcr.io`。更新、换中继、清空数据见 [linux/README.md](linux/README.md)。
+The image is built by CI as `ghcr.io/circulus-labs/circle-agent:dev`. Updating, switching relays and wiping data: [linux/README.md](linux/README.md).
 
-## 连接客户端
+## Connect a client
 
-| 客户端 | 怎么用 |
+| Client | How |
 |---|---|
-| **网页版** | 打开 [circulus.top/client](https://circulus.top/client/)，扫码或粘贴配对码。凭证加密存在浏览器里 |
-| **Mac 桌面** | dmg 自带，和本机 agent 自动配对 |
-| **自己编译** | 见 [circle-client](https://github.com/circulus-labs/circle-client)：`pnpm web:build` 得到可以静态托管的网页版，`pnpm dist` 打桌面安装包，iOS 用 Xcode 编译 |
+| **Web** | Open [circulus.top/client](https://circulus.top/client/), scan the QR code or paste the pairing code. Credentials are stored encrypted in the browser |
+| **Mac desktop** | Included in the dmg and paired with the local agent automatically |
+| **iOS** | Scan the QR code with the Circle app or the system camera |
+| **Build your own** | See [circle-client](https://github.com/circulus-labs/circle-client): `pnpm web:build` for a static web app, `pnpm dist` for desktop installers, Xcode for iOS |
 
-配对码一次性、5 分钟内有效。在哪生成：
+Pairing codes are single-use and valid for 5 minutes. To create one:
 
-- Mac：设置 → 通用 → 添加设备
-- Linux：`docker compose exec agent circle-pair`
-- 已经连上的手机或网页：设置 → 通用 → 添加设备（agent 远程生成，人在外面也能加新设备）
+- **Mac:** Settings → General → Add device
+- **Linux:** `docker compose exec agent circle-pair`
+- **Any paired phone or browser:** Settings → General → Add device (the agent creates it remotely, so you can add a device while away from home)
 
-## 自建中继
+## Run your own relay
 
-默认中继是 `wss://circulus.top/v2/agent`，对所有人开放，只转发密文。想用自己的：照 [circle-gateway](https://github.com/circulus-labs/circle-gateway) 部署 `circle-relay`，再在启动 agent 前设 `CIRCLE_RELAY_URL=wss://你的中继/v2/agent`。
+The default relay, `wss://circulus.top/v2/agent`, is open to everyone and only forwards ciphertext. To use your own, deploy `circle-relay` from [circle-gateway](https://github.com/circulus-labs/circle-gateway) and set `CIRCLE_RELAY_URL=wss://your-relay/v2/agent` before starting the agent.
 
-## 从源码构建
+## Build from source
 
-`circle-agent`、`circle-gateway`、`circle-plugins`、`circle-client` 放在同一个父目录下，用同一个分支（`main` 是发布版，`dev` 是开发中）。需要 Node.js 24.9+ 和 pnpm 10。
+Clone `circle-agent`, `circle-gateway`, `circle-plugins` and `circle-client` side by side and check out the same branch in each (`main` is the latest release, `dev` is in development). Requires Node.js 24.9+ and pnpm 10.
 
 ```bash
-pnpm install && pnpm test   # 单元测试，不需要 Docker，不花 token
-pnpm macos:dmg              # Mac 一体化安装包 → dist-macos/
-pnpm image                  # Linux 镜像 circle-agent:dev（需要 Docker）
+pnpm install && pnpm test   # unit tests: no Docker, no API tokens spent
+pnpm macos:dmg              # all-in-one Mac installer → dist-macos/
+pnpm image                  # Linux image circle-agent:dev (needs Docker)
 ```
 
-镜像里有什么、agent-host 的协议、模型和 key 的存放、环境变量、排错：见 **[docs/development.md](docs/development.md)**。
+What's in the image, the agent-host protocol, where models and keys are stored, environment variables and troubleshooting: **[docs/development.md](docs/development.md)**.
 
-## 仓库结构
+## Repository layout
 
-| 路径 | 内容 |
+| Path | What's inside |
 |---|---|
-| `bundle/` | 叠在 dsh 上的 Circle profile：persona、供应商、沙箱、权限预设 |
-| `host/` | agent-host：持有 dsh 进程，把它接到 home / 网关 |
-| `browserd/` | 浏览器和网站密码，以单独的用户运行 |
-| `macos/` | Mac 的 runner 和说明 |
-| `linux/` | Linux 的 compose 和配置样例 |
-| `scripts/` | 打包、容器入口、`circle-pair`、隔离检查 |
+| `bundle/` | Circle's agent profile: persona, model providers, sandbox, permission presets |
+| `host/` | agent-host: supervises the agent runtime and connects it to the conversation server |
+| `browserd/` | The agent's browser and the password vault, running as a separate user |
+| `macos/` | The Mac runner and notes |
+| `linux/` | Docker compose setup and sample config |
+| `scripts/` | Packaging, container entrypoint, `circle-pair`, isolation checks |
 
-## 相关仓库
+### The Circle project
 
-- [circle-client](https://github.com/circulus-labs/circle-client)：桌面、iOS、网页客户端
-- [circle-gateway](https://github.com/circulus-labs/circle-gateway)：中继和对话服务器（home）
-- [circle-plugins](https://github.com/circulus-labs/circle-plugins)：Gmail、提醒事项、论文阅读、浏览器
-- [circle-docs](https://github.com/circulus-labs/circle-docs)：架构和路线图
+| Repository | What it does |
+|---|---|
+| **circle-agent** (this repo) | The agent you install: runtime, Circle profile, browser and vault, Mac and Linux packaging |
+| [circle-client](https://github.com/circulus-labs/circle-client) | Desktop, iOS and web apps |
+| [circle-gateway](https://github.com/circulus-labs/circle-gateway) | The relay, the conversation server and the end-to-end encryption protocol |
+| [circle-plugins](https://github.com/circulus-labs/circle-plugins) | Reminders, paper reading, browser and Gmail plugins |
+| [circle-docs](https://github.com/circulus-labs/circle-docs) | Product, architecture and roadmap documents |
 
-Circle 建立在 [dsh（DeepSeek Harness）](https://github.com/deepseek-ai/deepseek-harness) 之上。
+## Roadmap
+
+- [x] Agent on your own Mac, no account
+- [x] End-to-end encrypted relay, pairing by QR code
+- [x] Desktop, iOS and web clients
+- [x] Website passwords the model never sees
+- [ ] Push notifications on iOS
+- [ ] Windows desktop agent
+- [ ] Android app
+- [ ] Optional always-on hosted agent for when your computer is asleep
+
+## Contributing
+
+Issues and pull requests are welcome. Branch off `dev` and open your pull request against `dev`. Please run `pnpm test` before submitting; the tests use a fake runtime, so they cost nothing.
+
+## Security
+
+Found a vulnerability? Please report it privately through [GitHub security advisories](https://github.com/circulus-labs/circle-agent/security/advisories/new) instead of opening a public issue. What the sandbox and the password vault protect against, and what they don't: [circle-docs/browser-secrets.md](https://github.com/circulus-labs/circle-docs/blob/main/browser-secrets.md).
+
+## License
+
+To be announced before the public release.
+
+## Acknowledgements
+
+Circle's agent runtime is built on [dsh (DeepSeek Harness)](https://github.com/deepseek-ai/deepseek-harness).
