@@ -15,8 +15,9 @@ Scan a QR code and it's on your phone too. No account, and messages between your
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![e2e](https://img.shields.io/badge/devices-end--to--end%20encrypted-black)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![release](https://img.shields.io/github/v/release/circulus-labs/circle-agent?include_prereleases)](https://github.com/circulus-labs/circle-agent/releases)
 
-[Website](https://circulus.top) · [Web app](https://circulus.top/client/) · [Quick start](#quick-start) · [Developer guide](docs/development.md)
+[Website](https://circulus.top) · [Download](https://github.com/circulus-labs/circle-agent/releases) · [Web app](https://circulus.top/client/) · [Quick start](#quick-start) · [Developer guide](docs/development.md)
 
 **English** · [简体中文](README_CN.md)
 
@@ -78,7 +79,7 @@ Deeper dives: [architecture](docs/architecture.md) · [developer guide](docs/dev
 
 Apple silicon, macOS 11 or later. One dmg installs both the agent and the desktop app; **no Docker or Node.js needed**.
 
-1. Download `Circle_*_macos_arm64.dmg` from the latest successful run of [build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml) → Artifacts → `circle-macos-arm64`.
+1. Download `Circle_*_macos_arm64.dmg` from the [latest release](https://github.com/circulus-labs/circle-agent/releases). Builds of `dev` are also available from [build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml) → Artifacts → `circle-macos-arm64` (requires a GitHub login).
 2. Drag `Circle.app` into Applications. The build is not notarized yet, so macOS blocks it the first time: open System Settings → Privacy & Security and click "Open Anyway".
 3. Open Circle and click **Start**. The window on this Mac pairs with the agent automatically.
 
