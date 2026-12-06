@@ -4,10 +4,12 @@
 
 # Circle
 
-**简单到人人会用，私密到我们也看不见的私人 agent。**
+### 装上，扫码，开聊。
 
-在 Mac 上装一个 app，就有一个替你查资料、整理日程、读文献、上网办事的 agent。<br />
-手机和网页随时叫得动它；对话、文件和密码一直留在你自己的电脑上。
+**不用配置的私人 agent。**
+
+Circle 在 Mac 上点一下就装好，替你查资料、整理日程、读文献、上网办事。<br />
+扫个二维码，手机上也能用。不要账号，每条消息都端到端加密，连我们的中继也看不懂。
 
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)

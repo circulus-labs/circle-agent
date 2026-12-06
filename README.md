@@ -4,10 +4,12 @@
 
 # Circle
 
-**A personal AI agent that's easy for anyone, and private even from us.**
+### Install. Scan. Talk.
 
-Install one app on your Mac and you have an agent that searches the web, keeps your schedule, reads papers and gets things done online.<br />
-Talk to it from your phone or any browser. Your conversations, files and passwords stay on your own computer.
+**A private agent with zero setup.**
+
+Circle installs on your Mac in one click and gets things done for you: searching the web, keeping your schedule, reading papers.<br />
+Scan a QR code and it's on your phone too. No account, and every message is end-to-end encrypted, so even our relay can't read it.
 
 [![build-agent](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml/badge.svg?branch=dev)](https://github.com/circulus-labs/circle-agent/actions/workflows/build-agent.yml)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
