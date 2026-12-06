@@ -8,7 +8,7 @@
   "keywords": [
     "dsh-plugin"
   ],
-  "license": "UNLICENSED",
+  "license": "MIT",
   "files": [
     "cordis.patch.yml",
     "lib/",
