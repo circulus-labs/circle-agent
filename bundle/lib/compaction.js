@@ -1,4 +1,4 @@
-// When a long conversation is compacted: the user picks a token count in Circle's settings
+// When a long conversation is compacted, and by which model: the user picks a token count in Circle's settings
 // (300K, 400K, 500K or 1M; absent means dsh's default, 80% of the model's window). The gateway
 // sends it with the custom endpoints and agent-host writes it to the settings file, which the
 // circle profile's compaction-basic row reads at startup (../cordis.patch.yml).
@@ -49,10 +49,19 @@ export function thresholdTokens(settings = {}) {
   return Number.isInteger(value) && value > 0 ? value : undefined
 }
 
-/** compaction-basic's config for the user's setting: `{}` (dsh's defaults) when none is set. */
+/** The model the user picked to write summaries (`{ provider, model }`), or undefined for the conversation's own. */
+export function summarizationModel(settings = {}) {
+  const s = settings?.compaction?.summarization
+  return typeof s?.provider === 'string' && s.provider && typeof s?.model === 'string' && s.model ? { provider: s.provider, model: s.model } : undefined
+}
+
+/** compaction-basic's config for the user's settings: `{}` (dsh's defaults) when none is set. */
 export function compactionConfig(sources = {}) {
+  const summary = summarizationModel(sources.settings)
+  // dsh takes the pair together; empty means "the latest routed request's model".
+  const summarization = summary ? { summarizationProvider: summary.provider, summarizationModel: summary.model } : {}
   const tokens = thresholdTokens(sources.settings)
-  if (tokens === undefined) return {}
+  if (tokens === undefined) return summarization
   const modelPolicies = knownWindows(sources).map(({ provider, model, contextWindow }) => {
     const thresholdRatio = Math.min(1, tokens / contextWindow)
     return {
@@ -63,7 +72,7 @@ export function compactionConfig(sources = {}) {
       ...(thresholdRatio <= RETAIN_RATIO * 1.5 ? { retainRatio: thresholdRatio / 2 } : {}),
     }
   })
-  return modelPolicies.length > 0 ? { modelPolicies } : {}
+  return modelPolicies.length > 0 ? { ...summarization, modelPolicies } : summarization
 }
 
 /** Reads the three files the way the circle profile lays them out (`$CIRCLE_HOME`, `$CIRCLE_SETTINGS_FILE`). */

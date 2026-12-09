@@ -3,6 +3,7 @@
 // In a container, the container is the sandbox and the session runs in dsh's Auto preset. Natively
 // on a Mac (CIRCLE_WORKSPACE_LOCK=1) there is no container: workspace-lock.js confines the session
 // to ~/.circle/workspace, with Auto review still rating what happens inside.
+import { loadExtensions } from './extensions.js'
 import { installWorkspaceLock, LOCK_PROMPT } from './workspace-lock.js'
 
 const locked = process.env.CIRCLE_WORKSPACE_LOCK === '1'
@@ -38,4 +39,7 @@ export function apply(ctx) {
   }
   ctx.on('agent/created', ({ agent }) => pin(agent))
   for (const agent of ctx.agents.list()) pin(agent)
+
+  // The plugins and connectors the user installed in Circle's settings (./extensions.js).
+  if (process.env.CIRCLE_EXTENSIONS !== '0') void loadExtensions(ctx, { logger })
 }

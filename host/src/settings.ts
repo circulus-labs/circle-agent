@@ -79,11 +79,19 @@ export class AgentSettings {
     if (typeof p.hash !== 'string' || p.hash.length === 0 || p.hash.length > 128) throw new SettingsError('invalid', 'circle/settings.apply needs { hash, providers }')
     if (typeof p.providers !== 'object' || p.providers === null || Array.isArray(p.providers)) throw new SettingsError('invalid', 'providers must be an object')
     // When the conversation is compacted (bundle/lib/compaction.js reads it); absent: dsh's default.
-    let compaction: { thresholdTokens: number } | undefined
+    // and which model writes the summary; absent: the conversation's own model.
+    let compaction: { thresholdTokens?: number; summarization?: { provider: string; model: string } } | undefined
     if (p.compaction !== undefined && p.compaction !== null) {
-      const tokens = (p.compaction as { thresholdTokens?: unknown }).thresholdTokens
-      if (typeof p.compaction !== 'object' || !Number.isInteger(tokens) || (tokens as number) <= 0) throw new SettingsError('invalid', 'compaction must be { thresholdTokens: a positive integer }')
-      compaction = { thresholdTokens: tokens as number }
+      if (typeof p.compaction !== 'object') throw new SettingsError('invalid', 'compaction must be an object')
+      const { thresholdTokens: tokens, summarization } = p.compaction as { thresholdTokens?: unknown; summarization?: { provider?: unknown; model?: unknown } }
+      if (tokens !== undefined && (!Number.isInteger(tokens) || (tokens as number) <= 0)) throw new SettingsError('invalid', 'compaction.thresholdTokens must be a positive integer')
+      if (summarization !== undefined && (typeof summarization?.provider !== 'string' || !summarization.provider || typeof summarization.model !== 'string' || !summarization.model)) {
+        throw new SettingsError('invalid', 'compaction.summarization must be { provider, model }')
+      }
+      compaction = {
+        ...(tokens !== undefined ? { thresholdTokens: tokens as number } : {}),
+        ...(summarization ? { summarization: { provider: summarization.provider as string, model: summarization.model as string } } : {}),
+      }
     }
     if ((await this.settingsHash()) === p.hash) return { changed: false }
     const text = `${JSON.stringify({ hash: p.hash, providers: p.providers, ...(compaction ? { compaction } : {}) }, null, 2)}\n`

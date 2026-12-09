@@ -54,6 +54,7 @@ const host = new AgentHost({
     credentialsFile: join(env.DSH_HOME ?? join(homedir(), '.dsh'), '.credentials.yaml'),
     modelsFile: join(env.CIRCLE_HOME ?? '/opt/circle', 'models.json'),
   },
+  extensions: { root: join(env.DSH_HOME ?? join(homedir(), '.dsh'), 'circle-extensions') },
   log,
 })
 
