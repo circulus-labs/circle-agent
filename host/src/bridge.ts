@@ -483,7 +483,7 @@ export class AgentHost {
 
     // Needs only the disk, so it works while dsh restarts.
     if (frame.method === 'circle/attachment.save') return void this.onAttachmentSave(ws, frame.id, frame.params)
-    if (this.settings && /^circle\/(settings|credentials)\.|^circle\/models\.list$/.test(frame.method)) {
+    if (this.settings && /^circle\/(settings|credentials|context)\.|^circle\/models\.list$/.test(frame.method)) {
       return void this.onSettingsCall(ws, frame.id, frame.method, frame.params)
     }
     if (this.extensions && frame.method.startsWith('circle/extensions.')) return void this.onExtensionsCall(ws, frame.id, frame.method, frame.params)
@@ -593,6 +593,15 @@ export class AgentHost {
         }
         case 'circle/models.list':
           return this.send(ws, { jsonrpc: '2.0', id, result: await settings.modelCatalog() })
+        case 'circle/context.report':
+          return this.send(ws, { jsonrpc: '2.0', id, result: await settings.contextReport() })
+        case 'circle/context.memory.get':
+          return this.send(ws, { jsonrpc: '2.0', id, result: await settings.readMemory() })
+        case 'circle/context.memory.set': {
+          const result = await settings.writeMemory(params)
+          this.log('memory (USER.md) saved')
+          return this.send(ws, { jsonrpc: '2.0', id, result })
+        }
         default:
           return this.replyError(ws, id, -32601, `agent-host does not handle ${method}`)
       }

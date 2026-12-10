@@ -4,7 +4,7 @@
 //
 // Includes:
 //   - standalone official macOS arm64 Node 24 binary (links only macOS system frameworks)
-//   - @deepseek-ai/dsh@0.2.2-rc.1 + prebuilt relocatable `circle` profile (using relative file: links
+//   - @deepseek-ai/dsh@0.2.2-rc.5 + prebuilt relocatable `circle` profile (using relative file: links
 //     within `agent-runtime`, so the bundle works anywhere Circle.app is placed)
 //   - @circle/agent-host, @circle/browserd, @circle/gateway (home), @circle/dsh-bundle, models.json
 import { execFileSync } from 'node:child_process'
@@ -19,7 +19,7 @@ const pluginsRepo = resolve(agentRepo, '..', 'circle-plugins')
 const outDir = resolve(process.argv[2] ?? join(agentRepo, 'dist-macos', 'agent-runtime'))
 
 const NODE_DIST_VERSION = process.env.CIRCLE_BUNDLED_NODE_VERSION ?? 'v24.10.0'
-const DSH_VERSION = '0.2.2-rc.1'
+const DSH_VERSION = '0.2.2-rc.5'
 const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH ?? ''}` }
 
 console.log(`[build-macos-runtime] assembling into ${outDir}`)

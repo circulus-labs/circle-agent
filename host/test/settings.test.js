@@ -164,9 +164,9 @@ test('over the wire: settings.status, apply restarts the runtime only on a chang
     await until(() => gw.inbox.some(f => f.method === 'circle/agent.hello'))
     const hello = gw.inbox.find(f => f.method === 'circle/agent.hello')
     assert.equal(hello.params.protocol, 2)
-    assert.deepEqual(hello.params.features, ['settings', 'credentials', 'models'])
+    assert.deepEqual(hello.params.features, ['settings', 'credentials', 'models', 'context'])
 
-    assert.deepEqual((await gw.call('circle/settings.status')).result, { features: ['settings', 'credentials', 'models'], hash: null })
+    assert.deepEqual((await gw.call('circle/settings.status')).result, { features: ['settings', 'credentials', 'models', 'context'], hash: null })
 
     const providers = { ollama: { displayName: 'Ollama', api: 'openai-completions', baseURL: 'http://host.docker.internal:11434/v1', models: ['qwen3:8b'] } }
     const restartsBefore = host.status().restarts
@@ -228,6 +228,30 @@ test('apply stores when to compact the conversation, and refuses a bad value', a
     assert.equal(JSON.parse(readFileSync(paths(dir).settingsFile, 'utf8')).compaction, undefined)
     await assert.rejects(settings.apply({ hash: 'c3', providers: {}, compaction: { thresholdTokens: -1 } }), /compaction/)
     await assert.rejects(settings.apply({ hash: 'c3', providers: {}, compaction: { thresholdTokens: '300k' } }), /compaction/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('context: settings.apply stores the context modules; the report and USER.md go over the wire', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'circle-settings-'))
+  const p = { ...paths(dir), contextReportFile: join(dir, 'circle-context.json'), memoryFile: join(dir, 'workspace', 'USER.md') }
+  const settings = new AgentSettings(p, {})
+  try {
+    const context = { persona: '你是小助手', toolResults: { turnBudgetTokens: 20000 } }
+    await settings.apply({ hash: 'c1', providers: {}, context })
+    assert.deepEqual(JSON.parse(readFileSync(p.settingsFile, 'utf8')).context, context)
+    await assert.rejects(settings.apply({ hash: 'c2', providers: {}, context: 'x' }), /context must be an object/)
+
+    assert.equal(await settings.contextReport(), null)
+    writeFileSync(p.contextReportFile, JSON.stringify({ sections: [] }))
+    assert.deepEqual(await settings.contextReport(), { sections: [] })
+
+    assert.deepEqual(await settings.readMemory(), { text: '' })
+    await settings.writeMemory({ text: '## 关于我\n- 学生\n' })
+    assert.equal(readFileSync(p.memoryFile, 'utf8'), '## 关于我\n- 学生\n')
+    assert.deepEqual(await settings.readMemory(), { text: '## 关于我\n- 学生\n' })
+    await assert.rejects(settings.writeMemory({ text: 'x'.repeat(70_000) }), /64 KB/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

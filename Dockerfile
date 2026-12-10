@@ -9,7 +9,7 @@
 # Versions are pinned here; bump DSH_VERSION only after the integration check in README passes.
 
 ARG NODE_VERSION=24
-ARG DSH_VERSION=0.2.2-rc.1
+ARG DSH_VERSION=0.2.2-rc.5
 ARG PNPM_VERSION=10.28.0
 
 # ---- agent-host build ----------------------------------------------------
