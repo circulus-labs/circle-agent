@@ -153,6 +153,19 @@ const modelsJson = execFileSync(
 writeFileSync(join(outDir, 'models.json'), modelsJson)
 console.log(`[build-macos-runtime] done! Exported models.json (${Math.round(modelsJson.length / 1024)} KB)`)
 
+// 5b. dsh ships its desktop and web front ends, experimental tools and every LibreOffice build in
+//     the one package. The circle profile mounts none of the UI, inspector, forge, liveshare, CUA
+//     or speech plugins (dsh --profile circle --dump-config), and libreoffice-kit picks the native
+//     darwin-arm64 build before the WASM fallback, so these never load here. Step 6 drops the links
+//     left pointing at them.
+const UNUSED = /^(@deepseek-ai\+(libreoffice-kit-wasm|dsh-client-ui-|dsh-experimental-(client-ui-|inspector|session-inspector|liveshare|forge|cua-macos|speech-to-text)|dsh-web-(app|frontend)@|dsh-cua)|sherpa-onnx)/
+let pruned = 0
+for (const name of readdirSync(pnpmStore).filter(name => UNUSED.test(name))) {
+  rmSync(join(pnpmStore, name), { recursive: true, force: true })
+  pruned++
+}
+console.log(`[build-macos-runtime] pruned ${pruned} unused dsh packages`)
+
 // 6. What pnpm deploy leaves behind: copies of its own output path, and links to the workspace
 //    package itself that point outside the bundle (a dangling link fails code signing).
 for (const part of ['host', 'browserd', 'home']) rmSync(join(outDir, part, 'dist-macos'), { recursive: true, force: true })
