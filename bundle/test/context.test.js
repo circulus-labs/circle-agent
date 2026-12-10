@@ -64,7 +64,7 @@ test('settings defaults and overrides', () => {
 })
 
 test('token estimate counts CJK per character', () => {
-  assert.equal(estimateTokens('abcd'), 1)
+  assert.equal(estimateTokens('abcdefg'), 2)
   assert.equal(estimateTokens('你好'), 2)
 })
 
@@ -135,4 +135,11 @@ test('subagents lose the tools that act for the user', () => {
   assert.ok(SUBAGENT_DENY.includes('gmail_send'))
   assert.ok(!SUBAGENT_DENY.includes('feeds_post'))
   assert.ok(!SUBAGENT_DENY.includes('web_fetch'))
+})
+
+test('a Chinese page counts by its tokens, not its length', () => {
+  // 30K CJK characters: about 30K tokens, though only 7.5K by the old 4-characters rule.
+  const page = '字'.repeat(30_000)
+  const results = [1, 2, 3].map(seq => ({ seq, turn: 1, name: 'browser_open', chars: page.length, tokens: estimateTokens(page) }))
+  assert.deepEqual(selectStale(results, 1, { turnBudgetTokens: 50_000 }), [1])
 })

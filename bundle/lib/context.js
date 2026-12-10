@@ -81,13 +81,20 @@ export function contextSettings(settings = {}) {
   }
 }
 
-/** A rough token count: CJK characters about one token each, other text about four characters a token. */
+/**
+ * A rough token count: CJK characters about one token each, other text about 3.5 characters a
+ * token (measured on real sessions: tool output, code and JSON run nearer 3 than 4; Chinese pages
+ * about 1.5 characters a token overall).
+ */
 export function estimateTokens(text) {
   if (!text) return 0
   let wide = 0
   for (const ch of text) if (ch.codePointAt(0) > 0x2e80) wide++
-  return Math.ceil(wide + (text.length - wide) / 4)
+  return Math.ceil(wide + (text.length - wide) / 3.5)
 }
+
+/** A result's size in tokens: its estimate when known, else from its length. */
+const tokensOf = r => r.tokens ?? Math.ceil(r.chars / CHARS_PER_TOKEN)
 
 const textOf = blocks => (Array.isArray(blocks) ? blocks.filter(b => b?.type === 'text').map(b => b.text).join('') : '')
 
@@ -116,7 +123,7 @@ export function stubText(name, hint, chars) {
 
 /**
  * Which tool results to replace now. Pure, for tests.
- * @param results - surface tool results in order: { seq, turn, name, chars, rich, stub }.
+ * @param results - surface tool results in order: { seq, turn, name, chars, tokens?, rich, stub }.
  * @param currentTurn - the turn in progress.
  * @returns the seqs to replace (empty when below the batch threshold).
  */
@@ -125,17 +132,19 @@ export function selectStale(results, currentTurn, { turnBudgetTokens = DEFAULT_T
   const stale = results.filter(r => r.turn < currentTurn && eligible(r)).map(r => r.seq)
   if (suspended || turnBudgetTokens <= 0) return stale
   const live = results.filter(r => r.turn === currentTurn && !r.stub)
-  const budget = turnBudgetTokens * CHARS_PER_TOKEN
-  if (live.reduce((a, r) => a + r.chars, 0) <= budget) return stale
+  // Counted in tokens, not characters: a Chinese page is about 1.5 characters a token, so a
+  // character budget let it run to two or three times the limit (B 站 runs, 2026-12).
+  const budget = turnBudgetTokens
+  if (live.reduce((a, r) => a + tokensOf(r), 0) <= budget) return stale
   // Over budget: keep the newest outputs up to half of it (at least MIN_KEEP), clear the rest.
   let kept = 0
   for (let i = live.length - 1, n = 0; i >= 0; i--, n++) {
     const r = live[i]
-    if (n >= MIN_KEEP && kept + r.chars > budget / 2) {
+    if (n >= MIN_KEEP && kept + tokensOf(r) > budget / 2) {
       for (let j = 0; j <= i; j++) if (eligible(live[j])) stale.push(live[j].seq)
       break
     }
-    kept += r.chars
+    kept += tokensOf(r)
   }
   return stale
 }
@@ -170,6 +179,7 @@ export function surfaceResults(session) {
         name: call?.name ?? 'tool',
         args: call?.arguments,
         chars: text.length,
+        tokens: estimateTokens(text),
         rich: content.some(b => b?.type !== 'text'),
         stub: text.startsWith(STUB_PREFIX),
       })
