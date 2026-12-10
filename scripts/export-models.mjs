@@ -19,6 +19,9 @@ const { providers } = JSON.parse(readFileSync(providersFile, 'utf8'))
 const out = []
 for (const [id, provider] of Object.entries(providers)) {
   let models
+  // The endpoint and protocol the route ships with: the settings pane shows them as placeholders,
+  // and 获取可用模型 uses them when the user points the provider elsewhere.
+  let endpoint = { baseURL: provider.baseURL, api: provider.api }
   if (provider.adapter) {
     models = (provider.models ?? []).map(m => ({
       id: m.id,
@@ -50,8 +53,18 @@ for (const [id, provider] of Object.entries(providers)) {
       }
     }
     if (models.length === 0) throw new Error(`pi-ai's catalog has no chat models for ${id}`)
+    // A route may mix protocols (OpenRouter); the one most of its models speak stands for it.
+    if (!endpoint.baseURL) {
+      const counts = new Map()
+      for (const [api, entries] of Object.entries(catalog)) {
+        const chat = Object.values(entries).filter(e => e?.type === 'chat' && e.baseUrl)
+        if (chat.length > (counts.get('best')?.n ?? 0)) counts.set('best', { n: chat.length, baseURL: chat[0].baseUrl, api })
+      }
+      const best = counts.get('best')
+      if (best) endpoint = { baseURL: best.baseURL, api: best.api }
+    }
   }
-  out.push({ id, name: provider.name, key: provider.key, models })
+  out.push({ id, name: provider.name, key: provider.key, ...(endpoint.baseURL ? { baseURL: endpoint.baseURL } : {}), ...(endpoint.api ? { api: endpoint.api } : {}), models })
 }
 
 const piAi = JSON.parse(readFileSync(join(dataDir, '..', '..', '..', 'package.json'), 'utf8'))

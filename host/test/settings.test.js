@@ -164,9 +164,9 @@ test('over the wire: settings.status, apply restarts the runtime only on a chang
     await until(() => gw.inbox.some(f => f.method === 'circle/agent.hello'))
     const hello = gw.inbox.find(f => f.method === 'circle/agent.hello')
     assert.equal(hello.params.protocol, 2)
-    assert.deepEqual(hello.params.features, ['settings', 'credentials', 'models', 'context'])
+    assert.deepEqual(hello.params.features, ['settings', 'credentials', 'models', 'context', 'discover'])
 
-    assert.deepEqual((await gw.call('circle/settings.status')).result, { features: ['settings', 'credentials', 'models', 'context'], hash: null })
+    assert.deepEqual((await gw.call('circle/settings.status')).result, { features: ['settings', 'credentials', 'models', 'context', 'discover'], hash: null })
 
     const providers = { ollama: { displayName: 'Ollama', api: 'openai-completions', baseURL: 'http://host.docker.internal:11434/v1', models: ['qwen3:8b'] } }
     const restartsBefore = host.status().restarts
@@ -253,6 +253,83 @@ test('context: settings.apply stores the context modules; the report and USER.md
     assert.deepEqual(await settings.readMemory(), { text: '## 关于我\n- 学生\n' })
     await assert.rejects(settings.writeMemory({ text: 'x'.repeat(70_000) }), /64 KB/)
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('apply stores the overrides of catalog routes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'circle-overrides-'))
+  try {
+    const settings = new AgentSettings(paths(dir))
+    const overrides = { google: { baseURL: 'https://proxy.example/v1beta', retry: 'always', models: [{ id: 'gemini-2.5-flash' }] } }
+    await settings.apply({ hash: 'o1', providers: {}, overrides })
+    assert.deepEqual(JSON.parse(readFileSync(paths(dir).settingsFile, 'utf8')).overrides, overrides)
+    await assert.rejects(settings.apply({ hash: 'o2', providers: {}, overrides: [] }), /overrides/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('models.discover reads each protocol\'s model listing with the draft or the stored key, and never echoes it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'circle-discover-'))
+  const { createServer } = await import('node:http')
+  const seen = []
+  const server = createServer((req, res) => {
+    seen.push({ url: req.url, auth: req.headers.authorization, xKey: req.headers['x-api-key'], goog: req.headers['x-goog-api-key'], version: req.headers['anthropic-version'] })
+    res.setHeader('content-type', 'application/json')
+    if (req.url === '/denied/models') return res.writeHead(401).end('{}')
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'gpt-x', context_length: 128000 }, { id: 'gpt-x' }, { id: 'has space' }, { id: 'gpt-y', name: 'GPT Y' }] }))
+    if (req.url === '/anthropic/v1/models?limit=1000') return res.end(JSON.stringify({ data: [{ id: 'claude-z', display_name: 'Claude Z' }] }))
+    if (req.url === '/v1beta/models?pageSize=1000') {
+      return res.end(JSON.stringify({ models: [
+        { name: 'models/gemini-q', displayName: 'Gemini Q', inputTokenLimit: 1048576, outputTokenLimit: 65536, supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/embedding-1', supportedGenerationMethods: ['embedContent'] },
+      ] }))
+    }
+    if (req.url === '/gateway/models') return res.end(JSON.stringify({ models: { 'm-1': { name: 'M1' } } }))
+    res.writeHead(404).end('{}')
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const settings = new AgentSettings(paths(dir), { GEMINI_API_KEY: 'env-gemini-key-0123' })
+    await settings.setCredential('OPENAI_API_KEY', SECRET)
+
+    assert.deepEqual(await settings.discoverModels({ api: 'openai-completions', baseURL: `${base}/v1/`, keyName: 'OPENAI_API_KEY' }), { models: [{ id: 'gpt-x', contextWindow: 128000 }, { id: 'gpt-y', name: 'GPT Y' }] })
+    assert.equal(seen.at(-1).auth, `Bearer ${SECRET}`, 'the stored key')
+    await settings.discoverModels({ api: 'openai-responses', baseURL: `${base}/v1`, key: 'sk-draft-key-999', keyName: 'OPENAI_API_KEY' })
+    assert.equal(seen.at(-1).auth, 'Bearer sk-draft-key-999', 'the draft key wins')
+
+    assert.deepEqual(await settings.discoverModels({ api: 'anthropic-messages', baseURL: `${base}/anthropic`, key: 'ak-1' }), { models: [{ id: 'claude-z', name: 'Claude Z' }] })
+    assert.deepEqual([seen.at(-1).xKey, seen.at(-1).version], ['ak-1', '2023-06-01'])
+
+    assert.deepEqual(await settings.discoverModels({ api: 'google-generative-ai', baseURL: `${base}/v1beta`, keyName: 'GEMINI_API_KEY' }), { models: [{ id: 'gemini-q', name: 'Gemini Q', contextWindow: 1048576, maxTokens: 65536 }] })
+    assert.equal(seen.at(-1).goog, 'env-gemini-key-0123', 'the environment\'s key when none is stored')
+
+    assert.deepEqual(await settings.discoverModels({ api: 'openai-completions', baseURL: `${base}/gateway` }), { models: [{ id: 'm-1', name: 'M1' }] })
+    assert.equal(seen.at(-1).auth, undefined, 'no key, no header')
+
+    await assert.rejects(settings.discoverModels({ api: 'openai-completions', baseURL: `${base}/denied`, key: SECRET }), e => /refused the key/.test(e.message) && !e.message.includes(SECRET))
+    await assert.rejects(settings.discoverModels({ api: 'openai-completions', baseURL: `${base}/missing` }), /HTTP 404/)
+    await assert.rejects(settings.discoverModels({ api: 'bedrock-converse-stream', baseURL: base }), /cannot be asked/)
+    await assert.rejects(settings.discoverModels({ api: 'openai-completions', baseURL: 'ftp://x' }), /http/)
+    await assert.rejects(settings.discoverModels({ api: 'openai-completions', baseURL: 'http://127.0.0.1:9/v1' }), /could not be reached/)
+
+    // Over the wire, like the gateway asks.
+    const { host, ws } = await startHost(dir)
+    try {
+      const gw = connect(ws)
+      await gw.opened
+      const answer = await gw.call('circle/models.discover', { api: 'openai-completions', baseURL: `${base}/v1`, keyName: 'OPENAI_API_KEY' })
+      assert.equal(answer.result.models[0].id, 'gpt-x')
+      assert.equal((await gw.call('circle/models.discover', { api: 'nope', baseURL: base })).error.code, -32602)
+      assert.ok(!JSON.stringify(gw.inbox).includes(SECRET.slice(0, -4)))
+      gw.ws.close()
+    } finally {
+      await host.stop()
+    }
+  } finally {
+    server.close()
     rmSync(dir, { recursive: true, force: true })
   }
 })

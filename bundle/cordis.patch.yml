@@ -23,6 +23,11 @@
 #                   proxy...). The gateway sends them to agent-host, which writes
 #                   $CIRCLE_SETTINGS_FILE (default /data/circle/settings.json) and restarts dsh,
 #                   so this expression reads them at startup.
+#   overrides       the user's changes to catalog routes (Settings → 模型 → 自定义设置), written to
+#                   the same file: another endpoint (`baseURL`), the retry policy (`retry`:
+#                   normal | always) and a model list that replaces the catalog's (`models`, each
+#                   entry defaulting its unset fields from the catalog model of the same id).
+#                   deepseek-official's go to the llm-deepseek row below.
 - id: llm-pi-ai
   config:
     providers: !!js >-
@@ -31,8 +36,20 @@
         const read = path => { try { return JSON.parse(fs.readFileSync(path, 'utf8')); } catch { return {}; } };
         const catalog = read((process.env.CIRCLE_HOME || '/opt/circle') + '/bundle/providers.json').providers || {};
         const settings = read(process.env.CIRCLE_SETTINGS_FILE || '/data/circle/settings.json');
+        const overrides = settings.overrides || {};
+        const models = list => list.map(m => typeof m === 'string' ? { id: m } : {
+          id: m.id,
+          ...(m.name ? { name: m.name } : {}),
+          ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+          ...(m.maxTokens ? { maxTokens: m.maxTokens } : {})
+        });
+        const tuned = o => ({
+          ...(o && o.baseURL ? { baseURL: o.baseURL } : {}),
+          ...(o && (o.retry === 'normal' || o.retry === 'always') ? { retryPolicy: { mode: o.retry } } : {}),
+          ...(o && Array.isArray(o.models) && o.models.length > 0 ? { models: models(o.models) } : {})
+        });
         const routes = {};
-        for (const [name, p] of Object.entries(catalog)) if (!p.adapter) routes[name] = { apiKeyEnv: p.key };
+        for (const [name, p] of Object.entries(catalog)) if (!p.adapter) routes[name] = { apiKeyEnv: p.key, ...tuned(overrides[name]) };
         for (const [name, p] of Object.entries(settings.providers || {})) {
           if (name in catalog || !p || !p.baseURL || !Array.isArray(p.models) || p.models.length === 0) continue;
           routes[name] = {
@@ -42,11 +59,28 @@
             ...(p.key ? { apiKeyEnv: p.key } : {}),
             defaultContextWindow: p.contextWindow || 128000,
             defaultMaxTokens: p.maxTokens || 8192,
-            models: p.models.map(id => ({ id }))
+            ...tuned({ retry: p.retry }),
+            models: models(p.models)
           };
         }
         return routes;
       })()
+
+# The official DeepSeek route (dsh-base mounts it with no config). The user's changes to it come
+# from the settings file like the pi-ai overrides above; without any, dsh's defaults stand.
+- id: llm-deepseek
+  config: !!js >-
+    (() => {
+      const fs = process.getBuiltinModule('node:fs');
+      let o;
+      try { o = JSON.parse(fs.readFileSync(process.env.CIRCLE_SETTINGS_FILE || '/data/circle/settings.json', 'utf8')).overrides?.['deepseek-official']; } catch {}
+      if (!o) return {};
+      return {
+        ...(o.baseURL ? { baseURL: o.baseURL } : {}),
+        ...(o.retry === 'normal' || o.retry === 'always' ? { retryPolicy: { mode: o.retry } } : {}),
+        ...(Array.isArray(o.models) && o.models.length > 0 ? { models: o.models.map(m => ({ id: m.id, ...(m.name ? { name: m.name } : {}), ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}), ...(m.maxTokens ? { maxTokens: m.maxTokens } : {}) })) } : {})
+      };
+    })()
 
 # When a long conversation is compacted. The user picks a token count in Circle's settings
 # (300K / 400K / 500K / 1M); the gateway sends it with the custom endpoints, agent-host writes it to
