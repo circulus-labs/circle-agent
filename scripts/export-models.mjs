@@ -20,7 +20,14 @@ const out = []
 for (const [id, provider] of Object.entries(providers)) {
   let models
   if (provider.adapter) {
-    models = (provider.models ?? []).map(m => ({ id: m.id, name: m.name ?? m.id, ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}) }))
+    models = (provider.models ?? []).map(m => ({
+      id: m.id,
+      name: m.name ?? m.id,
+      ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+      // An adapter route's reasoning efforts come from providers.json: pi-ai's catalog does not cover it.
+      ...(m.reasoning !== undefined ? { reasoning: Boolean(m.reasoning) } : {}),
+      ...(m.efforts?.length ? { efforts: m.efforts } : {}),
+    }))
   } else {
     const catalog = JSON.parse(readFileSync(join(dataDir, `${id}.json`), 'utf8'))
     models = []
