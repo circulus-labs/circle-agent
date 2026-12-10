@@ -56,11 +56,6 @@ export const SUBAGENT_DROP_SECTIONS = ['circle-feeds:user-profile', 'circle-gmai
 const PERSONA_SECTION = 'deployment:persona-prefix'
 const STUB_PREFIX = '[Output of '
 
-export const TOOL_RESULTS_NOTE =
-  "Tool outputs are for the turn that asked for them: when the turn ends (and inside a very long turn, once they pile up), they leave your context and only a one-line placeholder stays. " +
-  'Before you move on, put what you need from an output (facts, numbers, names, IDs, links) into your own words in the conversation, ' +
-  'and call the tool again if you need the full output later.'
-
 const readJson = path => {
   try {
     return JSON.parse(readFileSync(path, 'utf8'))
@@ -196,7 +191,8 @@ export function apply(ctx, config = {}) {
   if (settings.instructions) {
     ctx.systemPrompt.section({ name: 'circle-context:instructions', order: 50, interpolate: false, text: `# The user's standing instructions\n\n${settings.instructions}` })
   }
-  if (settings.trimResults) ctx.systemPrompt.section({ name: 'circle-context:tool-results', order: 3500, interpolate: false, text: TOOL_RESULTS_NOTE })
+  // No system-prompt note about the clearing: telling the model its outputs will leave made it
+  // fetch more (eval, 2026-12-10); the placeholder itself says to call the tool again.
 
   let lastAssembly
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
