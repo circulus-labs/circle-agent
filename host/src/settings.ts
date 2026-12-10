@@ -14,7 +14,7 @@ import { dirname } from 'node:path'
 import { Document, isMap, parseDocument } from 'yaml'
 
 /** What this agent-host can do for the gateway, reported by `circle/settings.status`. */
-export const SETTINGS_FEATURES = ['settings', 'credentials', 'models', 'context'] as const
+export const SETTINGS_FEATURES = ['settings', 'credentials', 'models', 'context', 'discover'] as const
 
 export interface SettingsPaths {
   /** Custom provider routes from the gateway, read by the circle profile at dsh startup. */
@@ -65,6 +65,7 @@ export class AgentSettings {
   constructor(
     private readonly paths: SettingsPaths,
     private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly fetch: typeof globalThis.fetch = globalThis.fetch,
   ) {}
 
   // ------------------------------------------------------------------ custom provider routes
@@ -81,7 +82,7 @@ export class AgentSettings {
 
   /** Stores the gateway's routes; `changed` is false when the container already had this hash. */
   async apply(params: unknown): Promise<{ changed: boolean }> {
-    const p = (params ?? {}) as { hash?: unknown; providers?: unknown; compaction?: unknown; context?: unknown }
+    const p = (params ?? {}) as { hash?: unknown; providers?: unknown; compaction?: unknown; context?: unknown; overrides?: unknown }
     if (typeof p.hash !== 'string' || p.hash.length === 0 || p.hash.length > 128) throw new SettingsError('invalid', 'circle/settings.apply needs { hash, providers }')
     if (typeof p.providers !== 'object' || p.providers === null || Array.isArray(p.providers)) throw new SettingsError('invalid', 'providers must be an object')
     // When the conversation is compacted (bundle/lib/compaction.js reads it); absent: dsh's default.
@@ -102,8 +103,11 @@ export class AgentSettings {
     // The context modules (bundle/lib/context.js reads them); the gateway validated them.
     if (p.context !== undefined && p.context !== null && (typeof p.context !== 'object' || Array.isArray(p.context))) throw new SettingsError('invalid', 'context must be an object')
     const context = p.context ?? undefined
+    // The user's changes to catalog routes, keyed by dsh route (bundle/cordis.patch.yml reads them); the gateway validated them.
+    if (p.overrides !== undefined && p.overrides !== null && (typeof p.overrides !== 'object' || Array.isArray(p.overrides))) throw new SettingsError('invalid', 'overrides must be an object')
+    const overrides = p.overrides ?? undefined
     if ((await this.settingsHash()) === p.hash) return { changed: false }
-    const text = `${JSON.stringify({ hash: p.hash, providers: p.providers, ...(compaction ? { compaction } : {}), ...(context ? { context } : {}) }, null, 2)}\n`
+    const text = `${JSON.stringify({ hash: p.hash, providers: p.providers, ...(compaction ? { compaction } : {}), ...(context ? { context } : {}), ...(overrides ? { overrides } : {}) }, null, 2)}\n`
     if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) throw new SettingsError('invalid', 'settings are too large')
     try {
       await mkdir(dirname(this.paths.settingsFile), { recursive: true })
@@ -235,6 +239,52 @@ export class AgentSettings {
 
   // ------------------------------------------------------------------ models
 
+  /**
+   * Which models an endpoint serves (Settings → 模型 → 获取可用模型), asked from inside the
+   * container so local addresses mean what they mean to the agent. `key` is used for this request
+   * only; without it the stored key `keyName` (then the environment's) is used. Nothing is kept,
+   * and errors never carry the key.
+   */
+  async discoverModels(params: unknown): Promise<{ models: DiscoveredModel[] }> {
+    const p = (params ?? {}) as { api?: unknown; baseURL?: unknown; key?: unknown; keyName?: unknown }
+    if (typeof p.api !== 'string' || !DISCOVERABLE_APIS.includes(p.api)) throw new SettingsError('invalid', `this protocol cannot be asked for its models; list them by hand`)
+    let base: URL
+    try {
+      base = new URL(String(p.baseURL ?? ''))
+    } catch {
+      throw new SettingsError('invalid', 'baseURL must be a URL')
+    }
+    if ((base.protocol !== 'http:' && base.protocol !== 'https:') || base.username || base.password) throw new SettingsError('invalid', 'baseURL must be an http(s) URL without credentials')
+    let key = typeof p.key === 'string' && p.key.trim() !== '' ? p.key.trim() : undefined
+    if (!key && typeof p.keyName === 'string' && CREDENTIAL_NAME.test(p.keyName)) {
+      const stored = refsOf(await this.loadCredentials())[p.keyName]
+      key = typeof stored === 'string' && stored !== '' ? stored : this.env[p.keyName] || undefined
+    }
+    if (key !== undefined && !/^[\x21-\x7E]+$/.test(key)) throw new SettingsError('invalid', 'the key must be printable characters without spaces')
+    const root = base.toString().replace(/\/+$/, '')
+    const { url, headers } = listingRequest(p.api, root, key)
+    let res: Response
+    try {
+      res = await this.fetch(url, { headers, signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS), redirect: 'error' })
+    } catch (error) {
+      const reason = (error as Error).name === 'TimeoutError' ? 'it did not answer in time' : 'it could not be reached'
+      throw new SettingsError('io', `${base.host}: ${reason}`)
+    }
+    if (res.status === 401 || res.status === 403) throw new SettingsError('io', `${base.host} refused the key (HTTP ${res.status})`)
+    if (!res.ok) throw new SettingsError('io', `${base.host} answered HTTP ${res.status} to ${new URL(url).pathname}`)
+    const length = Number(res.headers.get('content-length') ?? 0)
+    if (length > MAX_DISCOVERY_BYTES) throw new SettingsError('io', `${base.host} sent a model list too large to read`)
+    const text = await res.text()
+    if (Buffer.byteLength(text) > MAX_DISCOVERY_BYTES) throw new SettingsError('io', `${base.host} sent a model list too large to read`)
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch {
+      throw new SettingsError('io', `${base.host} did not answer with a model list`)
+    }
+    return { models: parseListing(p.api, body) }
+  }
+
   async modelCatalog(): Promise<unknown> {
     if (this.models === undefined) {
       try {
@@ -245,6 +295,71 @@ export class AgentSettings {
     }
     return this.models
   }
+}
+
+// ------------------------------------------------------------------ model listing
+
+/** Protocols whose model listing agent-host reads (as dsh-llm-pi-ai's discovery does). */
+const DISCOVERABLE_APIS: readonly string[] = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
+const DISCOVERY_TIMEOUT_MS = 20_000
+const MAX_DISCOVERY_BYTES = 8 * 1024 * 1024
+const MAX_DISCOVERED = 2000
+
+export interface DiscoveredModel {
+  id: string
+  name?: string
+  contextWindow?: number
+  maxTokens?: number
+}
+
+/** Each protocol's own listing endpoint and authentication. */
+function listingRequest(api: string, root: string, key: string | undefined): { url: string; headers: Record<string, string> } {
+  if (api === 'anthropic-messages') {
+    // Anthropic's base has no /v1 (https://api.anthropic.com); compatible gateways often do.
+    const url = `${/\/v1$/.test(root) ? root : `${root}/v1`}/models?limit=1000`
+    return { url, headers: { 'anthropic-version': '2023-06-01', ...(key ? { 'x-api-key': key } : {}) } }
+  }
+  if (api === 'google-generative-ai') return { url: `${root}/models?pageSize=1000`, headers: key ? { 'x-goog-api-key': key } : {} }
+  return { url: `${root}/models`, headers: key ? { authorization: `Bearer ${key}` } : {} }
+}
+
+const positive = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined)
+
+/** The models a listing names, deduplicated in its order. OpenAI-style `data`, a `models` map, or Gemini's `models` array. */
+export function parseListing(api: string, body: unknown): DiscoveredModel[] {
+  const b = (body ?? {}) as { data?: unknown; models?: unknown }
+  let rows: unknown[] = []
+  if (Array.isArray(b.data)) rows = b.data
+  else if (Array.isArray(b.models)) rows = b.models
+  else if (b.models && typeof b.models === 'object') rows = Object.entries(b.models).map(([id, m]) => ({ id, ...(m as object) }))
+  const out: DiscoveredModel[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const r = row as Record<string, unknown>
+    let id: string | undefined
+    let name: unknown
+    let contextWindow: number | undefined
+    let maxTokens: number | undefined
+    if (api === 'google-generative-ai') {
+      const methods = Array.isArray(r.supportedGenerationMethods) ? r.supportedGenerationMethods : undefined
+      if (methods && !methods.includes('generateContent')) continue
+      id = typeof r.name === 'string' ? r.name.replace(/^models\//, '') : undefined
+      name = r.displayName
+      contextWindow = positive(r.inputTokenLimit)
+      maxTokens = positive(r.outputTokenLimit)
+    } else {
+      id = typeof r.id === 'string' ? r.id : undefined
+      name = r.display_name ?? r.name
+      contextWindow = positive(r.context_length) ?? positive(r.context_window) ?? positive(r.contextWindow) ?? positive(r.max_input_tokens)
+      maxTokens = positive(r.max_output_tokens) ?? positive(r.maxTokens) ?? positive((r.top_provider as Record<string, unknown> | undefined)?.max_completion_tokens)
+    }
+    if (!id || id.length > 200 || /\s/.test(id) || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, ...(typeof name === 'string' && name.trim() && name.trim() !== id ? { name: name.trim().slice(0, 100) } : {}), ...(contextWindow ? { contextWindow } : {}), ...(maxTokens ? { maxTokens } : {}) })
+    if (out.length >= MAX_DISCOVERED) break
+  }
+  return out
 }
 
 function refsOf(doc: Document): Record<string, unknown> {

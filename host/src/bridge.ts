@@ -18,7 +18,7 @@
 // cancel method, and restarting the runtime is its documented way to abandon a turn.
 // `circle/attachment.save` puts a file the user sent into the workspace, read-only: dsh's SDK
 // protocol takes images inline but has no way to hand it other files.
-// `circle/settings.*`, `circle/credentials.*` and `circle/models.list` carry the user's model
+// `circle/settings.*`, `circle/credentials.*`, `circle/models.list` and `circle/models.discover` carry the user's model
 // settings from the gateway into the container (settings.ts): provider keys into dsh's credential
 // store, custom provider routes into the file the circle profile reads at startup (applying new
 // ones restarts dsh), and the model catalog out. Like attachments, they need only the disk.
@@ -483,7 +483,7 @@ export class AgentHost {
 
     // Needs only the disk, so it works while dsh restarts.
     if (frame.method === 'circle/attachment.save') return void this.onAttachmentSave(ws, frame.id, frame.params)
-    if (this.settings && /^circle\/(settings|credentials|context)\.|^circle\/models\.list$/.test(frame.method)) {
+    if (this.settings && /^circle\/(settings|credentials|context)\.|^circle\/models\.(list|discover)$/.test(frame.method)) {
       return void this.onSettingsCall(ws, frame.id, frame.method, frame.params)
     }
     if (this.extensions && frame.method.startsWith('circle/extensions.')) return void this.onExtensionsCall(ws, frame.id, frame.method, frame.params)
@@ -559,7 +559,7 @@ export class AgentHost {
     }
   }
 
-  /** The circle/settings.*, circle/credentials.* and circle/models.list family (see settings.ts). */
+  /** The circle/settings.*, circle/credentials.* and circle/models.* family (see settings.ts). */
   private async onSettingsCall(ws: WebSocket, id: Id, method: string, params: unknown): Promise<void> {
     const settings = this.settings!
     const p = (params ?? {}) as Record<string, unknown>
@@ -593,6 +593,8 @@ export class AgentHost {
         }
         case 'circle/models.list':
           return this.send(ws, { jsonrpc: '2.0', id, result: await settings.modelCatalog() })
+        case 'circle/models.discover':
+          return this.send(ws, { jsonrpc: '2.0', id, result: await settings.discoverModels(params) })
         case 'circle/context.report':
           return this.send(ws, { jsonrpc: '2.0', id, result: await settings.contextReport() })
         case 'circle/context.memory.get':
