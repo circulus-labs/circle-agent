@@ -29,6 +29,7 @@ import { chmod, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { WebSocket, WebSocketServer } from 'ws'
+import { ExtensionError, Extensions, type ExtensionsOptions } from './extensions.js'
 import { AgentSettings, SETTINGS_FEATURES, SettingsError, type SettingsPaths } from './settings.js'
 
 export const GATEWAY_PATH = '/v1/dsh'
@@ -49,6 +50,7 @@ export const HostErrors = {
   runtimeUnavailable: -32001,
   alreadyInitialized: -32002,
   saveFailed: -32003,
+  notFound: -32004,
   parse: -32700,
   invalidRequest: -32600,
   invalidParams: -32602,
@@ -84,6 +86,8 @@ export interface HostOptions {
   version?: string
   /** Where the user's model settings live; without it the circle/settings.* family is unavailable. */
   settings?: SettingsPaths
+  /** Where installed plugin packages live; without it the circle/extensions.* family is unavailable. */
+  extensions?: ExtensionsOptions
   /** Notifications kept while no gateway is connected. */
   backlogLimit?: number
   /** First restart delay after the runtime exits; doubles up to 30 s. */
@@ -134,6 +138,7 @@ export class AgentHost {
   private wss: WebSocketServer | undefined
   private readonly log: (line: string) => void
   private readonly settings: AgentSettings | undefined
+  private readonly extensions: Extensions | undefined
 
   private dialing: WebSocket | undefined
   private dialTimer: NodeJS.Timeout | undefined
@@ -144,6 +149,7 @@ export class AgentHost {
     this.restartDelay = options.restartDelayMs ?? 1000
     this.log = options.log ?? (() => {})
     this.settings = options.settings ? new AgentSettings(options.settings, options.env ?? process.env) : undefined
+    this.extensions = options.extensions ? new Extensions({ log: line => this.log(line), ...options.extensions }) : undefined
   }
 
   /** Starts the runtime and the gateway endpoint; resolves with the listening URL. */
@@ -477,9 +483,10 @@ export class AgentHost {
 
     // Needs only the disk, so it works while dsh restarts.
     if (frame.method === 'circle/attachment.save') return void this.onAttachmentSave(ws, frame.id, frame.params)
-    if (this.settings && /^circle\/(settings|credentials)\.|^circle\/models\.list$/.test(frame.method)) {
+    if (this.settings && /^circle\/(settings|credentials|context)\.|^circle\/models\.list$/.test(frame.method)) {
       return void this.onSettingsCall(ws, frame.id, frame.method, frame.params)
     }
+    if (this.extensions && frame.method.startsWith('circle/extensions.')) return void this.onExtensionsCall(ws, frame.id, frame.method, frame.params)
     if (this.state !== 'running') {
       return this.replyError(ws, frame.id, HostErrors.runtimeUnavailable, `runtime is ${this.state}`)
     }
@@ -525,6 +532,33 @@ export class AgentHost {
     await this.stopRuntime()
   }
 
+  /** circle/extensions.list / install / set / remove: packages the user installs (see extensions.ts). Disk only. */
+  private async onExtensionsCall(ws: WebSocket, id: Id, method: string, params: unknown): Promise<void> {
+    const extensions = this.extensions!
+    try {
+      switch (method) {
+        case 'circle/extensions.list':
+          return this.send(ws, { jsonrpc: '2.0', id, result: { extensions: await extensions.list() } })
+        case 'circle/extensions.install':
+          return this.send(ws, { jsonrpc: '2.0', id, result: { extension: await extensions.install(params) } })
+        case 'circle/extensions.set':
+          return this.send(ws, { jsonrpc: '2.0', id, result: { extension: await extensions.setEnabled(params) } })
+        case 'circle/extensions.remove':
+          await extensions.remove(params)
+          return this.send(ws, { jsonrpc: '2.0', id, result: { ok: true } })
+        default:
+          return this.replyError(ws, id, -32601, `agent-host does not handle ${method}`)
+      }
+    } catch (error) {
+      if (error instanceof ExtensionError) {
+        const code = error.kind === 'invalid' ? HostErrors.invalidParams : error.kind === 'not_found' ? HostErrors.notFound : HostErrors.saveFailed
+        return this.replyError(ws, id, code, error.message)
+      }
+      this.log(`extensions call ${method} failed: ${(error as Error).message}`)
+      return this.replyError(ws, id, HostErrors.saveFailed, `安装失败：${(error as Error).message}`)
+    }
+  }
+
   /** The circle/settings.*, circle/credentials.* and circle/models.list family (see settings.ts). */
   private async onSettingsCall(ws: WebSocket, id: Id, method: string, params: unknown): Promise<void> {
     const settings = this.settings!
@@ -559,6 +593,15 @@ export class AgentHost {
         }
         case 'circle/models.list':
           return this.send(ws, { jsonrpc: '2.0', id, result: await settings.modelCatalog() })
+        case 'circle/context.report':
+          return this.send(ws, { jsonrpc: '2.0', id, result: await settings.contextReport() })
+        case 'circle/context.memory.get':
+          return this.send(ws, { jsonrpc: '2.0', id, result: await settings.readMemory() })
+        case 'circle/context.memory.set': {
+          const result = await settings.writeMemory(params)
+          this.log('memory (USER.md) saved')
+          return this.send(ws, { jsonrpc: '2.0', id, result })
+        }
         default:
           return this.replyError(ws, id, -32601, `agent-host does not handle ${method}`)
       }

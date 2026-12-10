@@ -40,3 +40,13 @@ test('reads the files the profile reads', () => {
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('a summary model the user picked goes to dsh as the summarization pair', () => {
+  const settings = { compaction: { summarization: { provider: 'openai', model: 'gpt-4o' } } }
+  assert.deepEqual(compactionConfig({ catalog, models, settings }), { summarizationProvider: 'openai', summarizationModel: 'gpt-4o' })
+  const both = compactionConfig({ catalog, models, settings: { compaction: { thresholdTokens: 300000, summarization: { provider: 'openai', model: 'gpt-4o' } } } })
+  assert.equal(both.summarizationModel, 'gpt-4o')
+  assert.ok(both.modelPolicies.length > 0)
+  // A half-filled pair is ignored (dsh rejects one without the other).
+  assert.deepEqual(compactionConfig({ catalog, models, settings: { compaction: { summarization: { provider: 'openai' } } } }), {})
+})

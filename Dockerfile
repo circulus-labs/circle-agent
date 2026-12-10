@@ -9,7 +9,7 @@
 # Versions are pinned here; bump DSH_VERSION only after the integration check in README passes.
 
 ARG NODE_VERSION=24
-ARG DSH_VERSION=0.2.2-rc.1
+ARG DSH_VERSION=0.2.2-rc.5
 ARG PNPM_VERSION=10.28.0
 
 # ---- agent-host build ----------------------------------------------------
@@ -89,6 +89,14 @@ COPY --from=circle-plugins --chown=node:node packages/feeds/package.json package
 COPY --from=circle-plugins --chown=node:node packages/feeds/lib /opt/circle/plugins/feeds/lib
 COPY --from=circle-plugins --chown=node:node packages/browser/package.json packages/browser/README.md /opt/circle/plugins/browser/
 COPY --from=circle-plugins --chown=node:node packages/browser/lib /opt/circle/plugins/browser/lib
+COPY --from=circle-plugins --chown=node:node packages/github/package.json packages/github/README.md /opt/circle/plugins/github/
+COPY --from=circle-plugins --chown=node:node packages/github/lib /opt/circle/plugins/github/lib
+COPY --from=circle-plugins --chown=node:node packages/notion/package.json packages/notion/README.md /opt/circle/plugins/notion/
+COPY --from=circle-plugins --chown=node:node packages/notion/lib /opt/circle/plugins/notion/lib
+COPY --from=circle-plugins --chown=node:node packages/huggingface/package.json packages/huggingface/README.md /opt/circle/plugins/huggingface/
+COPY --from=circle-plugins --chown=node:node packages/huggingface/lib /opt/circle/plugins/huggingface/lib
+COPY --from=circle-plugins --chown=node:node packages/recap/package.json packages/recap/README.md /opt/circle/plugins/recap/
+COPY --from=circle-plugins --chown=node:node packages/recap/lib /opt/circle/plugins/recap/lib
 COPY --from=host-build --chown=node:node /out/host /opt/circle/host
 COPY --from=home-build --chown=node:node /out/home /opt/circle/home
 COPY --from=host-build --chown=root:root /out/browserd /opt/circle/browserd
@@ -110,6 +118,10 @@ RUN DSH_HOME=/opt/circle/dsh-home dsh circle --from-default-profile sdk --help >
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/papers \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/feeds \
  && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/browser \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/github \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/notion \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/huggingface \
+ && DSH_HOME=/opt/circle/dsh-home dsh plugin --profile circle add file:/opt/circle/plugins/recap \
  && DSH_HOME=/opt/circle/dsh-home dsh --profile circle --dump-config > /opt/circle/circle-profile.dump.yml \
  && node /opt/circle/export-models.mjs /opt/circle/bundle/providers.json \
       "$(npm root -g)/@deepseek-ai/dsh/node_modules/@earendil-works/pi-ai/dist/providers/data" > /opt/circle/models.json \

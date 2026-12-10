@@ -14,7 +14,7 @@ import { dirname } from 'node:path'
 import { Document, isMap, parseDocument } from 'yaml'
 
 /** What this agent-host can do for the gateway, reported by `circle/settings.status`. */
-export const SETTINGS_FEATURES = ['settings', 'credentials', 'models'] as const
+export const SETTINGS_FEATURES = ['settings', 'credentials', 'models', 'context'] as const
 
 export interface SettingsPaths {
   /** Custom provider routes from the gateway, read by the circle profile at dsh startup. */
@@ -23,7 +23,13 @@ export interface SettingsPaths {
   credentialsFile: string
   /** The model catalog exported at image build time. */
   modelsFile: string
+  /** What the last request's context held, written by the circle profile (bundle/lib/context.js). */
+  contextReportFile?: string
+  /** USER.md, the user's profile in the workspace (the 动态 plugin puts it in the system prompt). */
+  memoryFile?: string
 }
+
+const MAX_MEMORY_BYTES = 64 * 1024
 
 /** Credential references are environment-variable-style names, e.g. OPENAI_API_KEY. */
 export const CREDENTIAL_NAME = /^[A-Z][A-Z0-9_]{0,63}$/
@@ -75,18 +81,29 @@ export class AgentSettings {
 
   /** Stores the gateway's routes; `changed` is false when the container already had this hash. */
   async apply(params: unknown): Promise<{ changed: boolean }> {
-    const p = (params ?? {}) as { hash?: unknown; providers?: unknown; compaction?: unknown }
+    const p = (params ?? {}) as { hash?: unknown; providers?: unknown; compaction?: unknown; context?: unknown }
     if (typeof p.hash !== 'string' || p.hash.length === 0 || p.hash.length > 128) throw new SettingsError('invalid', 'circle/settings.apply needs { hash, providers }')
     if (typeof p.providers !== 'object' || p.providers === null || Array.isArray(p.providers)) throw new SettingsError('invalid', 'providers must be an object')
     // When the conversation is compacted (bundle/lib/compaction.js reads it); absent: dsh's default.
-    let compaction: { thresholdTokens: number } | undefined
+    // and which model writes the summary; absent: the conversation's own model.
+    let compaction: { thresholdTokens?: number; summarization?: { provider: string; model: string } } | undefined
     if (p.compaction !== undefined && p.compaction !== null) {
-      const tokens = (p.compaction as { thresholdTokens?: unknown }).thresholdTokens
-      if (typeof p.compaction !== 'object' || !Number.isInteger(tokens) || (tokens as number) <= 0) throw new SettingsError('invalid', 'compaction must be { thresholdTokens: a positive integer }')
-      compaction = { thresholdTokens: tokens as number }
+      if (typeof p.compaction !== 'object') throw new SettingsError('invalid', 'compaction must be an object')
+      const { thresholdTokens: tokens, summarization } = p.compaction as { thresholdTokens?: unknown; summarization?: { provider?: unknown; model?: unknown } }
+      if (tokens !== undefined && (!Number.isInteger(tokens) || (tokens as number) <= 0)) throw new SettingsError('invalid', 'compaction.thresholdTokens must be a positive integer')
+      if (summarization !== undefined && (typeof summarization?.provider !== 'string' || !summarization.provider || typeof summarization.model !== 'string' || !summarization.model)) {
+        throw new SettingsError('invalid', 'compaction.summarization must be { provider, model }')
+      }
+      compaction = {
+        ...(tokens !== undefined ? { thresholdTokens: tokens as number } : {}),
+        ...(summarization ? { summarization: { provider: summarization.provider as string, model: summarization.model as string } } : {}),
+      }
     }
+    // The context modules (bundle/lib/context.js reads them); the gateway validated them.
+    if (p.context !== undefined && p.context !== null && (typeof p.context !== 'object' || Array.isArray(p.context))) throw new SettingsError('invalid', 'context must be an object')
+    const context = p.context ?? undefined
     if ((await this.settingsHash()) === p.hash) return { changed: false }
-    const text = `${JSON.stringify({ hash: p.hash, providers: p.providers, ...(compaction ? { compaction } : {}) }, null, 2)}\n`
+    const text = `${JSON.stringify({ hash: p.hash, providers: p.providers, ...(compaction ? { compaction } : {}), ...(context ? { context } : {}) }, null, 2)}\n`
     if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) throw new SettingsError('invalid', 'settings are too large')
     try {
       await mkdir(dirname(this.paths.settingsFile), { recursive: true })
@@ -97,6 +114,44 @@ export class AgentSettings {
       throw new SettingsError('io', `could not write the settings: ${(error as Error).message}`)
     }
     return { changed: true }
+  }
+
+  // ------------------------------------------------------------------ context
+
+  /** The context report, or null before the runtime has answered a request. */
+  async contextReport(): Promise<unknown> {
+    if (!this.paths.contextReportFile) return null
+    try {
+      return JSON.parse(await readFile(this.paths.contextReportFile, 'utf8'))
+    } catch {
+      return null
+    }
+  }
+
+  /** USER.md's text ('' when there is none yet). */
+  async readMemory(): Promise<{ text: string }> {
+    if (!this.paths.memoryFile) throw new SettingsError('invalid', 'this agent has no memory file')
+    try {
+      return { text: await readFile(this.paths.memoryFile, 'utf8') }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { text: '' }
+      throw new SettingsError('io', `could not read the memory: ${(error as Error).message}`)
+    }
+  }
+
+  async writeMemory(params: unknown): Promise<{ text: string }> {
+    if (!this.paths.memoryFile) throw new SettingsError('invalid', 'this agent has no memory file')
+    const text = (params as { text?: unknown } | undefined)?.text
+    if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_MEMORY_BYTES) throw new SettingsError('invalid', 'memory must be text up to 64 KB')
+    try {
+      await mkdir(dirname(this.paths.memoryFile), { recursive: true })
+      const partial = `${this.paths.memoryFile}.circle-part`
+      await writeFile(partial, text)
+      await rename(partial, this.paths.memoryFile)
+    } catch (error) {
+      throw new SettingsError('io', `could not save the memory: ${(error as Error).message}`)
+    }
+    return { text }
   }
 
   // ------------------------------------------------------------------ credentials

@@ -43,7 +43,7 @@ CI（`.github/workflows/build-agent.yml`）在 dev、main 和 `v*` tag 上构建
 
 | 路径 | 内容 |
 |---|---|
-| `Dockerfile` | 镜像：Node 24 + dsh（锁定 `0.2.2-rc.1`）+ circle profile + circle-plugins 里的插件 + agent-host + home + browserd + Chromium |
+| `Dockerfile` | 镜像：Node 24 + dsh（锁定 `0.2.2-rc.5`）+ circle profile + circle-plugins 里的插件 + agent-host + home + browserd + Chromium |
 | `compose.yaml` | 开发 agent-host 用的单个容器（监听模式，没有 home）。部署用 circle-gateway 的 `compose.e2e.yaml` |
 | `bundle/` | `@circle/dsh-bundle`：叠在 `dsh-base` 和 `dsh-sdk-app` 上的 patch 层（关闭日志上报、换 persona、Auto 权限预设等） |
 | `host/` | `@circle/agent-host`：持有 dsh 子进程，把 stdio JSON-RPC 转成带鉴权的 WebSocket；`probe` 是模拟网关的调试客户端 |
@@ -249,5 +249,5 @@ dsh 还在 rc 阶段，升级前先看它的发布说明，确认 `dsh-base`、`
 
 ## 关于 `docker/` 和 `.data/`
 
-- `docker/` 是之前跑 dsh 0.2.2-rc.1 + DS Bot 0.3.6 的原型容器。你的 `dsh-bot` 容器（compose 项目 `dsh-docker`）还在使用它，所以暂时原地保留；停掉那个容器后，建议移出本 repo。
+- `docker/` 是之前跑 dsh 0.2.2-rc.5 + DS Bot 0.3.6 的原型容器。你的 `dsh-bot` 容器（compose 项目 `dsh-docker`）还在使用它，所以暂时原地保留；停掉那个容器后，建议移出本 repo。
 - `.data/` 是早期 pi 版本留下的本地数据，现在已经用不到，确认不需要后可以直接删除。

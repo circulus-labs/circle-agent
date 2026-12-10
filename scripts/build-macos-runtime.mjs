@@ -4,7 +4,7 @@
 //
 // Includes:
 //   - standalone official macOS arm64 Node 24 binary (links only macOS system frameworks)
-//   - @deepseek-ai/dsh@0.2.2-rc.1 + prebuilt relocatable `circle` profile (using relative file: links
+//   - @deepseek-ai/dsh@0.2.2-rc.5 + prebuilt relocatable `circle` profile (using relative file: links
 //     within `agent-runtime`, so the bundle works anywhere Circle.app is placed)
 //   - @circle/agent-host, @circle/browserd, @circle/gateway (home), @circle/dsh-bundle, models.json
 import { execFileSync } from 'node:child_process'
@@ -19,7 +19,7 @@ const pluginsRepo = resolve(agentRepo, '..', 'circle-plugins')
 const outDir = resolve(process.argv[2] ?? join(agentRepo, 'dist-macos', 'agent-runtime'))
 
 const NODE_DIST_VERSION = process.env.CIRCLE_BUNDLED_NODE_VERSION ?? 'v24.10.0'
-const DSH_VERSION = '0.2.2-rc.1'
+const DSH_VERSION = '0.2.2-rc.5'
 const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${process.env.PATH ?? ''}` }
 
 console.log(`[build-macos-runtime] assembling into ${outDir}`)
@@ -56,7 +56,7 @@ execFileSync('pnpm', ['--dir', gatewayRepo, '--filter', '@circle/gateway', 'depl
 
 cpSync(join(agentRepo, 'bundle'), join(outDir, 'bundle'), { recursive: true })
 cpSync(join(agentRepo, 'macos'), join(outDir, 'macos'), { recursive: true })
-for (const plug of ['gmail', 'reminders', 'papers', 'feeds', 'browser']) {
+for (const plug of ['gmail', 'reminders', 'papers', 'feeds', 'browser', 'github', 'notion', 'huggingface', 'recap']) {
   cpSync(join(pluginsRepo, 'packages', plug), join(outDir, 'plugins', plug), { recursive: true })
 }
 
@@ -104,6 +104,10 @@ const tarballs = [
   packIntoPacks(join(pluginsRepo, 'packages', 'papers')),
   packIntoPacks(join(pluginsRepo, 'packages', 'feeds')),
   packIntoPacks(join(pluginsRepo, 'packages', 'browser')),
+  packIntoPacks(join(pluginsRepo, 'packages', 'github')),
+  packIntoPacks(join(pluginsRepo, 'packages', 'notion')),
+  packIntoPacks(join(pluginsRepo, 'packages', 'huggingface')),
+  packIntoPacks(join(pluginsRepo, 'packages', 'recap')),
 ]
 
 const runDsh = dshArgs =>
@@ -148,6 +152,19 @@ const modelsJson = execFileSync(
 )
 writeFileSync(join(outDir, 'models.json'), modelsJson)
 console.log(`[build-macos-runtime] done! Exported models.json (${Math.round(modelsJson.length / 1024)} KB)`)
+
+// 5b. dsh ships its desktop and web front ends, experimental tools and every LibreOffice build in
+//     the one package. The circle profile mounts none of the UI, inspector, forge, liveshare, CUA
+//     or speech plugins (dsh --profile circle --dump-config), and libreoffice-kit picks the native
+//     darwin-arm64 build before the WASM fallback, so these never load here. Step 6 drops the links
+//     left pointing at them.
+const UNUSED = /^(@deepseek-ai\+(libreoffice-kit-wasm|dsh-client-ui-|dsh-experimental-(client-ui-|inspector|session-inspector|liveshare|forge|cua-macos|speech-to-text)|dsh-web-(app|frontend)@|dsh-cua)|sherpa-onnx)/
+let pruned = 0
+for (const name of readdirSync(pnpmStore).filter(name => UNUSED.test(name))) {
+  rmSync(join(pnpmStore, name), { recursive: true, force: true })
+  pruned++
+}
+console.log(`[build-macos-runtime] pruned ${pruned} unused dsh packages`)
 
 // 6. What pnpm deploy leaves behind: copies of its own output path, and links to the workspace
 //    package itself that point outside the bundle (a dangling link fails code signing).

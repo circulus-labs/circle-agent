@@ -53,7 +53,10 @@ const host = new AgentHost({
     settingsFile: env.CIRCLE_SETTINGS_FILE ?? join(homedir(), '.circle', 'settings.json'),
     credentialsFile: join(env.DSH_HOME ?? join(homedir(), '.dsh'), '.credentials.yaml'),
     modelsFile: join(env.CIRCLE_HOME ?? '/opt/circle', 'models.json'),
+    contextReportFile: join(env.DSH_HOME ?? join(homedir(), '.dsh'), 'circle-context.json'),
+    memoryFile: join(env.CIRCLE_WORKSPACE ?? process.cwd(), 'USER.md'),
   },
+  extensions: { root: join(env.DSH_HOME ?? join(homedir(), '.dsh'), 'circle-extensions') },
   log,
 })
 

@@ -126,6 +126,18 @@
     # user); using logins and uploading do not. `config: { autoReview: true }` reviews everything.
     - id: circle-browser
       name: '@circle/dsh-browser'
+    # Token connectors: the user pastes a personal token in Circle (no Circle-owned app at the
+    # provider); each plugin's tools are offered only while its connector is connected.
+    - id: circle-github
+      name: '@circle/dsh-github'
+    - id: circle-notion
+      name: '@circle/dsh-notion'
+    - id: circle-huggingface
+      name: '@circle/dsh-huggingface'
+    # 回顾: while the user is away, a read-only subagent (allowed read tools only) looks through
+    # their connected accounts and posts a recap to the conversation.
+    - id: circle-recap
+      name: '@circle/dsh-recap'
 
 # Web search: DeepSeek's Search API (one direct request, about 0.5 s) instead of the Messages
 # search the base profile picks, which spends a whole model turn per search and fails whenever
