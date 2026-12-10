@@ -1,5 +1,5 @@
 {
-  "$comment": "Model providers the circle profile registers, keyed by dsh route name. `key` is the credential reference (an env-var-style name) the route reads per request from dsh's credential store, falling back to the environment. Routes without `adapter` are dsh-llm-pi-ai routes over pi-ai's installed catalog; `deepseek-official` is served by dsh-llm-deepseek, which dsh-base mounts. Read by cordis.patch.yml (the llm-pi-ai row), scripts/export-models.mjs and agent-host.",
+  "$comment": "Model providers the circle profile registers, keyed by dsh route name. `key` is the credential reference (an env-var-style name) the route reads per request from dsh's credential store, falling back to the environment. Routes without `adapter` are dsh-llm-pi-ai routes over pi-ai's installed catalog; `deepseek-official` is served by dsh-llm-deepseek, which dsh-base mounts; its models list the reasoning efforts that adapter accepts (off, low, high, max; high is its default), which pi-ai's catalog cannot tell us for an adapter route. Read by cordis.patch.yml (the llm-pi-ai row), scripts/export-models.mjs and agent-host.",
   "providers": {
     "openai": { "name": "OpenAI", "key": "OPENAI_API_KEY" },
     "anthropic": { "name": "Anthropic", "key": "ANTHROPIC_API_KEY" },
@@ -9,8 +9,8 @@
       "key": "DEEPSEEK_API_KEY",
       "adapter": "deepseek",
       "models": [
-        { "id": "deepseek-flash", "name": "DeepSeek Flash", "contextWindow": 1048576 },
-        { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "contextWindow": 1048576 }
+        { "id": "deepseek-flash", "name": "DeepSeek Flash", "contextWindow": 1048576, "reasoning": true, "efforts": ["off", "low", "high", "max"] },
+        { "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "contextWindow": 1048576, "reasoning": true, "efforts": ["off", "low", "high", "max"] }
       ]
     },
     "openrouter": { "name": "OpenRouter", "key": "OPENROUTER_API_KEY" },
