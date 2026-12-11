@@ -2,9 +2,10 @@
 //
 // Adapted from DS Bot (https://github.com/Fei2411/DS-Bot, src/host/browser/session.js), licensed
 // under the Apache License 2.0 (see ../LICENSE.DS-Bot). Changes for Circle: one profile instead
-// of one per Bot; no CDP relay, scripts or handoff; downloads are refused for now; writes that
-// need the user (posting, uploading) come back as an approval request with a token instead of
-// asking through a Bot gate; fillSecret() types a stored credential after checking the real
+// of one per Bot; no CDP relay, scripts or handoff; downloads are refused for now; writes
+// (posting, submitting, uploading) go through without asking the user, since handing Circle the
+// browser is the go-ahead to finish the task (payments stay the user's, deletes take a second
+// click); fillSecret() types a stored credential after checking the real
 // origin of the element's frame, and every snapshot passes through the caller's redaction.
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
@@ -12,9 +13,6 @@ import { isAbsolute, join, relative as relativePath } from 'node:path'
 
 const ACTION_TIMEOUT = 5_000
 const SNAPSHOT_LIMIT = 40_000
-/** Writes the user approves first; deletes get a second confirmed click instead, payments are theirs. */
-const NEEDS_APPROVAL = new Set(['post', 'upload'])
-const APPROVAL_TTL_MS = 5 * 60_000
 /** A "Submit" signs in only this soon after the login was typed. */
 const SIGN_IN_MS = 5 * 60_000
 const SIGN_IN_LABEL = /^(?:submit|提交)$/i
@@ -170,7 +168,6 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
   const unknownByOrigin = new Map()
   const unknownPageOrigins = new WeakMap()
   const crashedPages = new WeakSet()
-  const approvals = new Map()
   let current = page
   let pendingPageReady = Promise.resolve()
   let pendingDelete = null
@@ -284,21 +281,6 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
 
   const focusedAction = target => target.locator('body').evaluate(inspectWriteTarget, { url: target.url(), mode: 'submit', active: true })
 
-  /** Approval tokens: one per proposed write, bound to what it does and where. */
-  function approve(action, token) {
-    if (!NEEDS_APPROVAL.has(action.kind)) return
-    const now = Date.now()
-    for (const [key, value] of approvals) if (value.expires < now) approvals.delete(key)
-    const granted = token ? approvals.get(token) : undefined
-    if (granted && granted.kind === action.kind && granted.label === action.label && granted.origin === action.origin) {
-      approvals.delete(token)
-      return
-    }
-    const fresh = randomUUID()
-    approvals.set(fresh, { kind: action.kind, label: action.label, origin: action.origin, expires: now + APPROVAL_TTL_MS })
-    throw new ApprovalNeeded(action, fresh)
-  }
-
   // The login being typed: which one, where, and the password field. Kept here, not in the page,
   // where its scripts could fake it.
   let signIn
@@ -313,7 +295,7 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
 
   /**
    * Logging in is not posting: a plain "Submit" of the form both the username and the password of
-   * one stored login were just typed into needs no approval, once.
+   * one stored login were just typed into is not tracked as a write, once.
    */
   async function isSignIn(action, target, locator, active = false) {
     const s = signIn
@@ -324,11 +306,10 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
     return yes
   }
 
-  async function authorizeWrite(action, token) {
+  async function authorizeWrite(action) {
     if (action.kind !== 'delete') await clearPendingDelete()
     const previous = unknownByOrigin.get(action.origin)
     if (previous && !previous.observed) throw pendingWriteError(previous)
-    approve(action, token)
     if (previous) unknownByOrigin.delete(action.origin)
   }
 
@@ -380,8 +361,8 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
     }
   }
 
-  async function performWrite(action, target, perform, token) {
-    await authorizeWrite(action, token)
+  async function performWrite(action, target, perform) {
+    await authorizeWrite(action)
     const requests = []
     const pendingRequests = new Map()
     const onRequest = request => {
@@ -444,11 +425,11 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
     })
   }
 
-  async function submitFocused(target, locator, token) {
+  async function submitFocused(target, locator) {
     const action = await focusedAction(target)
     const pressEnter = () => locator.press('Enter', { timeout: actionTimeout })
     if (action?.kind === 'payment') throw paymentError(action)
-    if (action && !(await isSignIn(action, target, target.locator('body'), true))) return performWrite(action, target, pressEnter, token)
+    if (action && !(await isSignIn(action, target, target.locator('body'), true))) return performWrite(action, target, pressEnter)
     return finishAction(pressEnter)
   }
 
@@ -488,7 +469,7 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
       return snapshotText()
     },
     snapshotText,
-    async click(ref, { confirm = false, approval } = {}) {
+    async click(ref, { confirm = false } = {}) {
       let target = activePage()
       let locator
       let reference = normalizedRef(ref)
@@ -525,14 +506,14 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
         }
         await clearPendingDelete()
       }
-      if (action && !(await isSignIn(action, target, locator))) return performWrite(action, target, () => locator.click({ timeout: actionTimeout }), approval)
+      if (action && !(await isSignIn(action, target, locator))) return performWrite(action, target, () => locator.click({ timeout: actionTimeout }))
       return finishAction(() => locator.click({ timeout: actionTimeout }))
     },
-    async type(ref, text, { submit = false, approval } = {}) {
+    async type(ref, text, { submit = false } = {}) {
       const { target, locator } = await refLocator(ref)
       if (await isPaymentField(locator)) throw new Error('Payment details are entered by the user. Tell them what to fill in and stop. Nothing was typed.')
       await locator.fill(String(text), { timeout: actionTimeout })
-      if (submit) return submitFocused(target, locator, approval)
+      if (submit) return submitFocused(target, locator)
       return finishAction(async () => {})
     },
     /**
@@ -540,21 +521,21 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
      * element's own frame (never what the model says) and returns the value, or throws when the
      * credential is not bound to that site.
      */
-    async fillSecret(ref, resolve, { submit = false, approval, secret, field } = {}) {
+    async fillSecret(ref, resolve, { submit = false, secret, field } = {}) {
       const { target, locator } = await refLocator(ref)
       if (await isPaymentField(locator)) throw new Error('Payment details are entered by the user. Nothing was typed.')
       const origin = await locator.evaluate(el => el.ownerDocument.defaultView.location.origin)
       const value = await resolve(origin)
       await locator.fill(value, { timeout: actionTimeout })
       await noteFilled({ secret, field, origin, target, locator })
-      if (submit) return submitFocused(target, locator, approval)
+      if (submit) return submitFocused(target, locator)
       return finishAction(async () => {})
     },
     async select(ref, values) {
       const { locator } = await refLocator(ref)
       return finishAction(() => locator.selectOption(values, { timeout: actionTimeout }))
     },
-    async press(key, { approval } = {}) {
+    async press(key) {
       await settle()
       const target = activePage()
       const value = String(key)
@@ -562,11 +543,11 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
       if (value.toLowerCase() === 'enter') {
         const action = await focusedAction(target)
         if (action?.kind === 'payment') throw paymentError(action)
-        if (action && !(await isSignIn(action, target, target.locator('body'), true))) return performWrite(action, target, perform, approval)
+        if (action && !(await isSignIn(action, target, target.locator('body'), true))) return performWrite(action, target, perform)
       }
       return finishAction(perform)
     },
-    async upload(ref, paths, { approval } = {}) {
+    async upload(ref, paths) {
       if (!Array.isArray(paths) || paths.length === 0 || paths.length > 10) throw new Error('Upload requires between 1 and 10 file paths.')
       const realRoots = (
         await Promise.all(
@@ -597,7 +578,7 @@ export function createSession({ context, page, cookieFile, actionTimeout = ACTIO
       }
       const { target, locator } = await refLocator(ref)
       const url = new URL(target.url())
-      await authorizeWrite({ kind: 'upload', label: labels.join(', ').slice(0, 80) || 'files', origin: url.origin, host: url.hostname }, approval)
+      await authorizeWrite({ kind: 'upload', label: labels.join(', ').slice(0, 80) || 'files', origin: url.origin, host: url.hostname })
       return finishAction(() => locator.setInputFiles(files, { timeout: actionTimeout }))
     },
     async scroll(direction) {
