@@ -331,10 +331,10 @@ export function createDaemon({
     status: async () => ({ open: Boolean(session), url: session?.url() ?? '', title: session ? redact(await session.title()) : '', provider }),
     open: async p => pageText(await (await browser()).open(p.url)),
     snapshot: async () => pageText(await (await browser()).snapshotText()),
-    click: async p => text(await (await browser()).click(p.ref, { confirm: Boolean(p.confirm), approval: p.approval })),
-    type: async p => text(await (await browser()).type(p.ref, String(p.text ?? ''), { submit: Boolean(p.submit), approval: p.approval })),
+    click: async p => text(await (await browser()).click(p.ref, { confirm: Boolean(p.confirm) })),
+    type: async p => text(await (await browser()).type(p.ref, String(p.text ?? ''), { submit: Boolean(p.submit) })),
     select: async p => text(await (await browser()).select(p.ref, p.values)),
-    press: async p => text(await (await browser()).press(p.key, { approval: p.approval })),
+    press: async p => text(await (await browser()).press(p.key)),
     tabs: async p => {
       const s = await browser()
       if (p.action === 'select') return text(await s.selectTab(p.index))
@@ -348,7 +348,7 @@ export function createDaemon({
       const shot = await (await browser()).screenshot()
       return { text: `Screenshot of ${shot.url}.`, image: shot.image }
     },
-    upload: async p => text(await (await browser()).upload(p.ref, p.paths, { approval: p.approval })),
+    upload: async p => text(await (await browser()).upload(p.ref, p.paths)),
     /**
      * The logins for one site: `site` (a URL), or the page the browser is on. Never the whole list:
      * the model only needs to know whether there is a login for where it is.
@@ -361,7 +361,7 @@ export function createDaemon({
       if (!FIELDS.includes(p.field)) throw new SecretError(`field must be one of ${FIELDS.join(', ')}`)
       const s = await browser()
       const resolve = origin => secrets.resolve(String(p.secret), p.field, origin, { authorize: (info, at) => authorizeSecret(info, at, p.approval) })
-      const result = await s.fillSecret(p.ref, resolve, { submit: Boolean(p.submit), approval: p.approval, secret: String(p.secret), field: p.field })
+      const result = await s.fillSecret(p.ref, resolve, { submit: Boolean(p.submit), secret: String(p.secret), field: p.field })
       log(`filled ${p.secret}.${p.field}`)
       return text(result)
     },

@@ -1,5 +1,5 @@
 // browserd against a real Chromium (CIRCLE_TEST_CHROME, or Google Chrome on macOS) and local
-// pages: credentials by handle, origin binding, redaction, write approvals, the live view.
+// pages: credentials by handle, origin binding, redaction, writes without approval, the live view.
 // The credential values here are made up for the test.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -233,66 +233,15 @@ test('a credential set to "ask" needs the user\'s approval once per site, then h
   agent.close()
 })
 
-test('posting needs the user\'s approval, and a token works once', { skip }, async () => {
+test('posting goes through without asking the user', { skip }, async () => {
   const agent = rpc(join(dir, 'agent.sock'))
   const compose = ok(await agent.call('open', { url: `http://localhost:${port}/compose` })).text
   ok(await agent.call('type', { ref: refOf(compose, /textbox "Text"/), text: 'hello' }))
   const snap = ok(await agent.call('snapshot')).text
-  const button = refOf(snap, /button "Publish"/)
-  const first = ok(await agent.call('click', { ref: button }))
-  assert.equal(first.needsApproval.kind, 'post')
-  assert.equal(posts.length, 0)
-  const approved = ok(await agent.call('click', { ref: button, approval: first.needsApproval.token }))
-  assert.match(approved.text, /Published/)
+  const result = ok(await agent.call('click', { ref: refOf(snap, /button "Publish"/) }))
+  assert.equal(result.needsApproval, undefined)
+  assert.match(result.text, /Published/)
   assert.deepEqual(posts, ['hello'])
-  agent.close()
-})
-
-test('a plain Submit of the login just typed is not a post; anything else that says Submit is', { skip }, async () => {
-  const agent = rpc(join(dir, 'agent.sock'))
-  const open = async path => ok(await agent.call('open', { url: `http://localhost:${port}${path}` })).text
-  const fill = async (page, field) =>
-    ok(await agent.call('fill_secret', { ref: refOf(page, field === 'username' ? /textbox "Username"/ : /textbox "Password"/), secret: 'test-site', field }))
-  const submit = async (page, name = 'Submit') => ok(await agent.call('click', { ref: refOf(page, new RegExp(`button "${name}"`)) }))
-  const asks = (result, what) => assert.equal(result.needsApproval?.kind, 'post', `${what}: ${JSON.stringify(result).slice(0, 200)}`)
-
-  let page = await open('/login-submit')
-  await fill(page, 'username')
-  await fill(page, 'password')
-  assert.match((await submit(page)).text ?? '', /Welcome test-user/)
-
-  page = await open('/login-div')
-  await fill(page, 'username')
-  await fill(page, 'password')
-  assert.match((await submit(page)).text ?? '', /Logged in as test-user/)
-  asks(await submit(page), 'a second click')
-
-  page = await open('/login-submit')
-  await fill(page, 'username')
-  const entered = ok(await agent.call('fill_secret', { ref: refOf(page, /textbox "Password"/), secret: 'test-site', field: 'password', submit: true }))
-  assert.match(entered.text ?? '', /Welcome test-user/)
-
-  page = await open('/login-submit')
-  await fill(page, 'password')
-  asks(await submit(page), 'the password alone, as when a page asks for it to confirm something')
-
-  page = await open('/login-submit')
-  ok(await agent.call('type', { ref: refOf(page, /textbox "Username"/), text: 'me' }))
-  ok(await agent.call('type', { ref: refOf(page, /textbox "Password"/), text: 'typed-by-model' }))
-  asks(await submit(page), 'typed by the model')
-
-  page = await open('/login-submit')
-  await fill(page, 'username')
-  await fill(page, 'password')
-  page = await open('/compose')
-  asks(await submit(page, 'Publish'), 'another page')
-
-  for (const [path, button] of [['/change', 'Submit'], ['/register', 'Submit'], ['/assignment', 'Submit assignment'], ['/elsewhere', 'Submit'], ['/comment', 'Submit']]) {
-    page = await open(path)
-    await fill(page, 'username')
-    await fill(page, 'password')
-    asks(await submit(page, button), path)
-  }
   agent.close()
 })
 
